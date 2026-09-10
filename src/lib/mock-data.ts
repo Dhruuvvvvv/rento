@@ -1,0 +1,602 @@
+import { User, Listing, Booking, Review, Category } from "./types";
+
+// ─── Users ────────────────────────────────────────────────────────────────────
+
+export const mockUsers: User[] = [
+  {
+    id: "user-1",
+    name: "Arjun Mehta",
+    email: "arjun@example.com",
+    phone: "+91 98765 43210",
+    role: "OWNER",
+    rating: 4.8,
+    totalReviews: 24,
+    verificationStatus: "VERIFIED",
+    avatarUrl: "https://api.dicebear.com/7.x/avataaars/svg?seed=Arjun",
+    createdAt: "2024-01-15T10:00:00Z",
+  },
+  {
+    id: "user-2",
+    name: "Priya Sharma",
+    email: "priya@example.com",
+    phone: "+91 87654 32109",
+    role: "OWNER",
+    rating: 4.9,
+    totalReviews: 31,
+    verificationStatus: "VERIFIED",
+    avatarUrl: "https://api.dicebear.com/7.x/avataaars/svg?seed=Priya",
+    createdAt: "2024-02-20T10:00:00Z",
+  },
+  {
+    id: "user-3",
+    name: "Rahul Singh",
+    email: "rahul@example.com",
+    phone: "+91 76543 21098",
+    role: "RENTER",
+    rating: 4.5,
+    totalReviews: 8,
+    verificationStatus: "VERIFIED",
+    avatarUrl: "https://api.dicebear.com/7.x/avataaars/svg?seed=Rahul",
+    createdAt: "2024-03-10T10:00:00Z",
+  },
+  {
+    id: "user-4",
+    name: "Sneha Kaur",
+    email: "sneha@example.com",
+    phone: "+91 65432 10987",
+    role: "OWNER",
+    rating: 4.7,
+    totalReviews: 15,
+    verificationStatus: "VERIFIED",
+    avatarUrl: "https://api.dicebear.com/7.x/avataaars/svg?seed=Sneha",
+    createdAt: "2024-04-05T10:00:00Z",
+  },
+  {
+    id: "user-5",
+    name: "Vikram Patel",
+    email: "vikram@example.com",
+    phone: "+91 54321 09876",
+    role: "RENTER",
+    rating: 4.3,
+    totalReviews: 5,
+    verificationStatus: "PENDING",
+    avatarUrl: "https://api.dicebear.com/7.x/avataaars/svg?seed=Vikram",
+    createdAt: "2024-05-12T10:00:00Z",
+  },
+  {
+    id: "user-6",
+    name: "Admin User",
+    email: "admin@rento.com",
+    phone: "+91 99999 00000",
+    role: "ADMIN",
+    rating: 5.0,
+    totalReviews: 0,
+    verificationStatus: "VERIFIED",
+    avatarUrl: "https://api.dicebear.com/7.x/avataaars/svg?seed=Admin",
+    createdAt: "2024-01-01T10:00:00Z",
+  },
+];
+
+// ─── Listings ─────────────────────────────────────────────────────────────────
+
+export const mockListings: Listing[] = [
+  {
+    id: "listing-1",
+    ownerId: "user-1",
+    title: "Canon EOS 1500D DSLR Camera",
+    description:
+      "Perfect for photography enthusiasts! This Canon EOS 1500D comes with an 18-55mm lens kit. Ideal for events, travel photography, and content creation. Includes camera bag, extra battery, and 32GB memory card.",
+    category: "Cameras",
+    condition: "LIKE_NEW",
+    pricePerDay: 800,
+    securityDeposit: 3000,
+    latitude: 30.3398,
+    longitude: 76.3869,
+    location: "Patiala",
+    images: [
+      "https://images.unsplash.com/photo-1510127034890-ba27508e9f1c?w=800",
+      "https://images.unsplash.com/photo-1502920917128-1aa500764cbd?w=800",
+      "https://images.unsplash.com/photo-1516035069371-29a1b244cc32?w=800",
+    ],
+    isAvailable: true,
+    totalBookings: 12,
+    rating: 4.8,
+    totalReviews: 10,
+    createdAt: "2024-06-01T10:00:00Z",
+    distance: 2.4,
+  },
+  {
+    id: "listing-2",
+    ownerId: "user-2",
+    title: "Sony A6400 Mirrorless Camera",
+    description:
+      "Professional-grade mirrorless camera with 4K video recording. Great for vlogging and professional shoots. Comes with 16-50mm kit lens and a tripod.",
+    category: "Cameras",
+    condition: "GOOD",
+    pricePerDay: 1200,
+    securityDeposit: 5000,
+    latitude: 30.7046,
+    longitude: 76.7179,
+    location: "Chandigarh",
+    images: [
+      "https://images.unsplash.com/photo-1606986628253-49b529b4e594?w=800",
+      "https://images.unsplash.com/photo-1621259182978-fbf93132d53d?w=800",
+    ],
+    isAvailable: true,
+    totalBookings: 8,
+    rating: 4.9,
+    totalReviews: 7,
+    createdAt: "2024-06-05T10:00:00Z",
+    distance: 5.1,
+  },
+  {
+    id: "listing-3",
+    ownerId: "user-1",
+    title: "Epson EB-X51 Projector",
+    description:
+      "Bright 3800-lumen projector perfect for presentations, movie nights, and events. Supports HDMI, USB, and wireless projection. Comes with carry bag and HDMI cable.",
+    category: "Electronics",
+    condition: "GOOD",
+    pricePerDay: 600,
+    securityDeposit: 2500,
+    latitude: 30.3398,
+    longitude: 76.3869,
+    location: "Patiala",
+    images: [
+      "https://images.unsplash.com/photo-1478720568477-152d9b164e26?w=800",
+      "https://images.unsplash.com/photo-1626379953822-baec19c3accd?w=800",
+    ],
+    isAvailable: true,
+    totalBookings: 15,
+    rating: 4.6,
+    totalReviews: 12,
+    createdAt: "2024-06-10T10:00:00Z",
+    distance: 1.8,
+  },
+  {
+    id: "listing-4",
+    ownerId: "user-4",
+    title: "Bosch GSB 500W Power Drill",
+    description:
+      "Versatile power drill for DIY projects, furniture assembly, and home renovation. Includes drill bits, screwdriver bits, and a carrying case.",
+    category: "Tools",
+    condition: "GOOD",
+    pricePerDay: 300,
+    securityDeposit: 1000,
+    latitude: 30.7046,
+    longitude: 76.7179,
+    location: "Chandigarh",
+    images: [
+      "https://images.unsplash.com/photo-1504148455328-c376907d081c?w=800",
+      "https://images.unsplash.com/photo-1572981779307-38b8cabb2407?w=800",
+    ],
+    isAvailable: true,
+    totalBookings: 20,
+    rating: 4.5,
+    totalReviews: 18,
+    createdAt: "2024-06-15T10:00:00Z",
+    distance: 4.7,
+  },
+  {
+    id: "listing-5",
+    ownerId: "user-2",
+    title: "JBL PartyBox 310 Speaker",
+    description:
+      "Powerful Bluetooth party speaker with deep bass and LED light show. Battery lasts up to 18 hours. Perfect for house parties, outdoor events, and gatherings.",
+    category: "Event Equipment",
+    condition: "LIKE_NEW",
+    pricePerDay: 1000,
+    securityDeposit: 4000,
+    latitude: 30.6764,
+    longitude: 76.7349,
+    location: "Mohali",
+    images: [
+      "https://images.unsplash.com/photo-1545454675-3531b543be5d?w=800",
+      "https://images.unsplash.com/photo-1608043152269-423dbba4e7e1?w=800",
+    ],
+    isAvailable: true,
+    totalBookings: 25,
+    rating: 4.9,
+    totalReviews: 22,
+    createdAt: "2024-06-20T10:00:00Z",
+    distance: 3.2,
+  },
+  {
+    id: "listing-6",
+    ownerId: "user-4",
+    title: "Coleman 4-Person Camping Tent",
+    description:
+      "Spacious 4-person dome tent with rainfly. Easy setup in under 10 minutes. Waterproof, UV-protected. Perfect for weekend camping trips. Includes ground sheet and tent pegs.",
+    category: "Camping",
+    condition: "GOOD",
+    pricePerDay: 500,
+    securityDeposit: 1500,
+    latitude: 30.3398,
+    longitude: 76.3869,
+    location: "Patiala",
+    images: [
+      "https://images.unsplash.com/photo-1504280390367-361c6d9f38f4?w=800",
+      "https://images.unsplash.com/photo-1478827536114-da961b7f86d2?w=800",
+    ],
+    isAvailable: true,
+    totalBookings: 10,
+    rating: 4.4,
+    totalReviews: 8,
+    createdAt: "2024-07-01T10:00:00Z",
+    distance: 2.1,
+  },
+  {
+    id: "listing-7",
+    ownerId: "user-1",
+    title: "PlayStation 5 Console",
+    description:
+      "PS5 Disc Edition with 2 controllers, charging dock, and 5 popular games (FIFA, GTA V, Spider-Man, God of War, Uncharted). Perfect for gaming weekends!",
+    category: "Gaming",
+    condition: "LIKE_NEW",
+    pricePerDay: 1500,
+    securityDeposit: 8000,
+    latitude: 30.7333,
+    longitude: 76.7794,
+    location: "Chandigarh",
+    images: [
+      "https://images.unsplash.com/photo-1606144042614-b2417e99c4e3?w=800",
+      "https://images.unsplash.com/photo-1607853202273-797f1c22a38e?w=800",
+    ],
+    isAvailable: true,
+    totalBookings: 18,
+    rating: 4.7,
+    totalReviews: 15,
+    createdAt: "2024-07-05T10:00:00Z",
+    distance: 6.5,
+  },
+  {
+    id: "listing-8",
+    ownerId: "user-2",
+    title: "GoPro HERO 12 Black",
+    description:
+      "Capture your adventures in stunning 5.3K video. Waterproof up to 33ft. Includes head strap, chest mount, selfie stick, and extra battery. Great for travel and sports.",
+    category: "Cameras",
+    condition: "NEW",
+    pricePerDay: 900,
+    securityDeposit: 3500,
+    latitude: 30.6764,
+    longitude: 76.7349,
+    location: "Mohali",
+    images: [
+      "https://images.unsplash.com/photo-1526170375885-4d8ecf77b99f?w=800",
+      "https://images.unsplash.com/photo-1564466809058-bf4114d55352?w=800",
+    ],
+    isAvailable: true,
+    totalBookings: 14,
+    rating: 4.8,
+    totalReviews: 11,
+    createdAt: "2024-07-10T10:00:00Z",
+    distance: 3.8,
+  },
+  {
+    id: "listing-9",
+    ownerId: "user-4",
+    title: "Fender Squier Electric Guitar",
+    description:
+      "Classic Stratocaster-style electric guitar perfect for beginners and intermediate players. Comes with practice amplifier, cable, picks, and a gig bag.",
+    category: "Musical Instruments",
+    condition: "GOOD",
+    pricePerDay: 400,
+    securityDeposit: 2000,
+    latitude: 30.3398,
+    longitude: 76.3869,
+    location: "Patiala",
+    images: [
+      "https://images.unsplash.com/photo-1550291652-6ea9114a47b1?w=800",
+      "https://images.unsplash.com/photo-1510915361894-db8b60106cb1?w=800",
+    ],
+    isAvailable: true,
+    totalBookings: 6,
+    rating: 4.3,
+    totalReviews: 5,
+    createdAt: "2024-07-15T10:00:00Z",
+    distance: 1.5,
+  },
+  {
+    id: "listing-10",
+    ownerId: "user-1",
+    title: "Karcher K2 Pressure Washer",
+    description:
+      "High-pressure washer perfect for cleaning cars, driveways, patios, and outdoor furniture. 110-bar pressure with multiple nozzles included.",
+    category: "Tools",
+    condition: "GOOD",
+    pricePerDay: 350,
+    securityDeposit: 1200,
+    latitude: 30.7046,
+    longitude: 76.7179,
+    location: "Chandigarh",
+    images: [
+      "https://images.unsplash.com/photo-1558618666-fcd25c85f82e?w=800",
+      "https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=800",
+    ],
+    isAvailable: true,
+    totalBookings: 22,
+    rating: 4.6,
+    totalReviews: 19,
+    createdAt: "2024-07-20T10:00:00Z",
+    distance: 5.3,
+  },
+  {
+    id: "listing-11",
+    ownerId: "user-2",
+    title: "Pioneer DDJ-400 DJ Controller",
+    description:
+      "Entry-level DJ controller perfect for parties and events. Works with rekordbox DJ software. Includes USB cable and carrying case.",
+    category: "Event Equipment",
+    condition: "LIKE_NEW",
+    pricePerDay: 700,
+    securityDeposit: 3000,
+    latitude: 28.7041,
+    longitude: 77.1025,
+    location: "Delhi",
+    images: [
+      "https://images.unsplash.com/photo-1571330735066-03aaa9429d89?w=800",
+      "https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?w=800",
+    ],
+    isAvailable: true,
+    totalBookings: 9,
+    rating: 4.7,
+    totalReviews: 7,
+    createdAt: "2024-08-01T10:00:00Z",
+    distance: 8.2,
+  },
+  {
+    id: "listing-12",
+    ownerId: "user-4",
+    title: "MacBook Air M2 (2024)",
+    description:
+      "Thin, light, and powerful laptop for work and studies. 8GB RAM, 256GB SSD. Perfect for students, professionals, and content creators who need a temporary work setup.",
+    category: "Electronics",
+    condition: "LIKE_NEW",
+    pricePerDay: 1800,
+    securityDeposit: 10000,
+    latitude: 31.6340,
+    longitude: 74.8723,
+    location: "Amritsar",
+    images: [
+      "https://images.unsplash.com/photo-1517336714731-489689fd1ca8?w=800",
+      "https://images.unsplash.com/photo-1496181133206-80ce9b88a853?w=800",
+    ],
+    isAvailable: true,
+    totalBookings: 5,
+    rating: 4.9,
+    totalReviews: 4,
+    createdAt: "2024-08-05T10:00:00Z",
+    distance: 12.0,
+  },
+  {
+    id: "listing-13",
+    ownerId: "user-1",
+    title: "DJI Mini 3 Pro Drone",
+    description:
+      "Compact, foldable drone with 4K camera and 34-min flight time. Perfect for aerial photography, travel content, and real estate. Includes 3 batteries and ND filters.",
+    category: "Cameras",
+    condition: "NEW",
+    pricePerDay: 2000,
+    securityDeposit: 8000,
+    latitude: 30.6764,
+    longitude: 76.7349,
+    location: "Mohali",
+    images: [
+      "https://images.unsplash.com/photo-1473968512647-3e447244af8f?w=800",
+      "https://images.unsplash.com/photo-1507582020474-9a35b7d455d9?w=800",
+    ],
+    isAvailable: true,
+    totalBookings: 7,
+    rating: 4.8,
+    totalReviews: 6,
+    createdAt: "2024-08-10T10:00:00Z",
+    distance: 4.1,
+  },
+  {
+    id: "listing-14",
+    ownerId: "user-4",
+    title: "Camping Backpack & Gear Set",
+    description:
+      "Complete camping starter kit: 60L hiking backpack, sleeping bag, headlamp, Swiss knife, water bottle, and first aid kit. Everything you need for a weekend trek.",
+    category: "Camping",
+    condition: "GOOD",
+    pricePerDay: 450,
+    securityDeposit: 1500,
+    latitude: 30.3398,
+    longitude: 76.3869,
+    location: "Patiala",
+    images: [
+      "https://images.unsplash.com/photo-1501555088652-021faa106b9b?w=800",
+      "https://images.unsplash.com/photo-1510312305653-8ed496efae75?w=800",
+    ],
+    isAvailable: true,
+    totalBookings: 11,
+    rating: 4.5,
+    totalReviews: 9,
+    createdAt: "2024-08-15T10:00:00Z",
+    distance: 2.0,
+  },
+  {
+    id: "listing-15",
+    ownerId: "user-2",
+    title: "Nintendo Switch OLED",
+    description:
+      "Nintendo Switch OLED model with dock, Joy-Con controllers, and 8 games (Mario Kart, Zelda, Animal Crossing, etc.). Great for parties or a fun weekend!",
+    category: "Gaming",
+    condition: "LIKE_NEW",
+    pricePerDay: 800,
+    securityDeposit: 4000,
+    latitude: 30.7046,
+    longitude: 76.7179,
+    location: "Chandigarh",
+    images: [
+      "https://images.unsplash.com/photo-1578303512597-81e6cc155b3e?w=800",
+      "https://images.unsplash.com/photo-1612287230202-1ff1d85d1bdf?w=800",
+    ],
+    isAvailable: true,
+    totalBookings: 16,
+    rating: 4.7,
+    totalReviews: 13,
+    createdAt: "2024-08-20T10:00:00Z",
+    distance: 5.8,
+  },
+];
+
+// ─── Bookings ─────────────────────────────────────────────────────────────────
+
+export const mockBookings: Booking[] = [
+  {
+    id: "booking-1",
+    listingId: "listing-1",
+    renterId: "user-3",
+    startDate: "2024-09-12T00:00:00Z",
+    endDate: "2024-09-14T00:00:00Z",
+    rentalAmount: 1600,
+    depositAmount: 3000,
+    totalAmount: 4600,
+    status: "CONFIRMED",
+    createdAt: "2024-09-10T10:00:00Z",
+  },
+  {
+    id: "booking-2",
+    listingId: "listing-5",
+    renterId: "user-5",
+    startDate: "2024-09-20T00:00:00Z",
+    endDate: "2024-09-21T00:00:00Z",
+    rentalAmount: 1000,
+    depositAmount: 4000,
+    totalAmount: 5000,
+    status: "CONFIRMED",
+    createdAt: "2024-09-18T10:00:00Z",
+  },
+  {
+    id: "booking-3",
+    listingId: "listing-7",
+    renterId: "user-3",
+    startDate: "2024-08-05T00:00:00Z",
+    endDate: "2024-08-07T00:00:00Z",
+    rentalAmount: 3000,
+    depositAmount: 8000,
+    totalAmount: 11000,
+    status: "COMPLETED",
+    createdAt: "2024-08-03T10:00:00Z",
+  },
+  {
+    id: "booking-4",
+    listingId: "listing-3",
+    renterId: "user-5",
+    startDate: "2024-07-15T00:00:00Z",
+    endDate: "2024-07-16T00:00:00Z",
+    rentalAmount: 600,
+    depositAmount: 2500,
+    totalAmount: 3100,
+    status: "COMPLETED",
+    createdAt: "2024-07-13T10:00:00Z",
+  },
+  {
+    id: "booking-5",
+    listingId: "listing-12",
+    renterId: "user-3",
+    startDate: "2024-09-25T00:00:00Z",
+    endDate: "2024-09-30T00:00:00Z",
+    rentalAmount: 9000,
+    depositAmount: 10000,
+    totalAmount: 19000,
+    status: "PENDING",
+    createdAt: "2024-09-22T10:00:00Z",
+  },
+];
+
+// ─── Reviews ──────────────────────────────────────────────────────────────────
+
+export const mockReviews: Review[] = [
+  {
+    id: "review-1",
+    bookingId: "booking-3",
+    listingId: "listing-7",
+    reviewerId: "user-3",
+    rating: 5,
+    comment:
+      "Amazing PS5! Everything was in perfect condition. Arjun was super friendly and flexible with pickup time. Highly recommend!",
+    createdAt: "2024-08-08T10:00:00Z",
+    reviewer: mockUsers[2],
+  },
+  {
+    id: "review-2",
+    bookingId: "booking-4",
+    listingId: "listing-3",
+    reviewerId: "user-5",
+    rating: 4,
+    comment:
+      "Projector worked great for our college presentation. Good brightness and easy setup. Would rent again.",
+    createdAt: "2024-07-17T10:00:00Z",
+    reviewer: mockUsers[4],
+  },
+  {
+    id: "review-3",
+    bookingId: "booking-1",
+    listingId: "listing-1",
+    reviewerId: "user-3",
+    rating: 5,
+    comment:
+      "Canon camera was exactly what I needed for my sister's wedding. Great quality photos. Lens was clean and battery lasted all day.",
+    createdAt: "2024-09-15T10:00:00Z",
+    reviewer: mockUsers[2],
+  },
+  {
+    id: "review-4",
+    bookingId: "booking-2",
+    listingId: "listing-5",
+    reviewerId: "user-5",
+    rating: 5,
+    comment:
+      "JBL speaker was a hit at our house party! Incredible bass and the LED lights made the atmosphere perfect. 10/10!",
+    createdAt: "2024-09-22T10:00:00Z",
+    reviewer: mockUsers[4],
+  },
+];
+
+// ─── Categories ───────────────────────────────────────────────────────────────
+
+export const categories: Category[] = [
+  { name: "Cameras", slug: "cameras", icon: "Camera", count: 24 },
+  { name: "Electronics", slug: "electronics", icon: "Laptop", count: 18 },
+  { name: "Tools", slug: "tools", icon: "Wrench", count: 15 },
+  { name: "Camping", slug: "camping", icon: "Tent", count: 12 },
+  { name: "Event Equipment", slug: "event-equipment", icon: "Music", count: 20 },
+  { name: "Gaming", slug: "gaming", icon: "Gamepad2", count: 14 },
+  { name: "Musical Instruments", slug: "musical-instruments", icon: "Guitar", count: 8 },
+];
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+export function getListingById(id: string): Listing | undefined {
+  const listing = mockListings.find((l) => l.id === id);
+  if (listing) {
+    listing.owner = mockUsers.find((u) => u.id === listing.ownerId);
+  }
+  return listing;
+}
+
+export function getListingsByOwner(ownerId: string): Listing[] {
+  return mockListings.filter((l) => l.ownerId === ownerId);
+}
+
+export function getBookingsByRenter(renterId: string): Booking[] {
+  return mockBookings
+    .filter((b) => b.renterId === renterId)
+    .map((b) => ({
+      ...b,
+      listing: mockListings.find((l) => l.id === b.listingId),
+      renter: mockUsers.find((u) => u.id === b.renterId),
+    }));
+}
+
+export function getReviewsByListing(listingId: string): Review[] {
+  return mockReviews.filter((r) => r.listingId === listingId);
+}
+
+export function getUserById(id: string): User | undefined {
+  return mockUsers.find((u) => u.id === id);
+}
