@@ -4,7 +4,6 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
 }
 
 enum UserRole {
@@ -26,12 +25,36 @@ enum ListingCondition {
   FAIR
 }
 
+enum ListingStatus {
+  ACTIVE
+  PAUSED
+  PENDING_REVIEW
+  REJECTED
+}
+
+enum CancellationPolicy {
+  FLEXIBLE
+  MODERATE
+  STRICT
+}
+
 enum BookingStatus {
   PENDING
+  APPROVED
   CONFIRMED
   ACTIVE
   COMPLETED
   CANCELLED
+  REJECTED
+  DISPUTED
+}
+
+enum DepositStatus {
+  PENDING
+  HELD
+  REFUNDED
+  PARTIALLY_DEDUCTED
+  FORFEITED
 }
 
 enum PaymentStatus {
@@ -39,6 +62,34 @@ enum PaymentStatus {
   COMPLETED
   FAILED
   REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+enum RefundStatus {
+  PENDING
+  PROCESSED
+  FAILED
+}
+
+enum PayoutStatus {
+  PENDING
+  PROCESSING
+  PAID
+  FAILED
+}
+
+enum ReportStatus {
+  OPEN
+  UNDER_REVIEW
+  RESOLVED
+  DISMISSED
+}
+
+enum DisputeStatus {
+  OPEN
+  UNDER_REVIEW
+  RESOLVED
+  CLOSED
 }
 
 enum ItemRequestStatus {
@@ -57,96 +108,296 @@ model User {
   rating             Float              @default(0)
   totalReviews       Int                @default(0)
   verificationStatus VerificationStatus @default(UNVERIFIED)
+  emailVerified      Boolean            @default(false)
+  isSuspended        Boolean            @default(false)
   avatarUrl          String?
+  bio                String?
+  city               String?
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
 
-  listings     Listing[]
-  bookings     Booking[]     @relation("RenterBookings")
-  reviews      Review[]      @relation("ReviewAuthor")
-  wishlists    Wishlist[]
-  itemRequests ItemRequest[]
+  profile           Profile?
+  listings          Listing[]
+  bookings          Booking[]          @relation("RenterBookings")
+  reviews           Review[]           @relation("ReviewAuthor")
+  wishlists         Wishlist[]
+  itemRequests      ItemRequest[]
+  notifications     Notification[]
+  sentMessages      Message[]          @relation("SentMessages")
+  receivedMessages  Message[]          @relation("ReceivedMessages")
+  reportsFiled      Report[]           @relation("ReporterReports")
+  reportsAgainst    Report[]           @relation("TargetUserReports")
+  disputesInitiated Dispute[]          @relation("DisputeInitiator")
+  payouts           OwnerPayout[]
+  adminLogs         AdminActivityLog[]
+  resetTokens       PasswordResetToken[]
 
+  @@index([role])
+  @@index([city])
   @@map("users")
 }
 
+model Profile {
+  id                  String   @id @default(cuid())
+  userId              String   @unique
+  govIdType           String?
+  govIdLast4          String?
+  kycDocumentUrl      String?
+  bankAccountLast4    String?
+  upiId               String?
+  addressLine         String?
+  state               String?
+  pincode             String?
+  preferredCities     String[]
+  emailNotifications  Boolean  @default(true)
+  smsNotifications    Boolean  @default(true)
+  responseRate        Int      @default(98)
+  responseTimeMinutes Int      @default(15)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("profiles")
+}
+
+model Category {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  slug        String   @unique
+  description String?
+  icon        String
+  imageUrl    String?
+  featured    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  listings Listing[]
+
+  @@map("categories")
+}
+
+model Location {
+  id          String   @id @default(cuid())
+  name        String
+  city        String
+  state       String
+  pincode     String?
+  latitude    Float
+  longitude   Float
+  isPopular   Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  listings Listing[]
+
+  @@unique([name, city])
+  @@index([city])
+  @@map("locations")
+}
+
 model Listing {
-  id              String           @id @default(cuid())
-  ownerId         String
-  title           String
-  description     String
-  category        String
-  condition       ListingCondition @default(GOOD)
-  pricePerDay     Float
-  securityDeposit Float
-  latitude        Float?
-  longitude       Float?
-  location        String
-  images          String[]
-  isAvailable     Boolean          @default(true)
-  totalBookings   Int              @default(0)
-  rating          Float            @default(0)
-  totalReviews    Int              @default(0)
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
+  id                 String             @id @default(cuid())
+  ownerId            String
+  categoryId         String?
+  locationId         String?
+  title              String
+  description        String
+  category           String
+  condition          ListingCondition   @default(GOOD)
+  status             ListingStatus      @default(ACTIVE)
+  cancellationPolicy CancellationPolicy @default(FLEXIBLE)
+  pricePerDay        Float
+  securityDeposit    Float
+  latitude           Float?
+  longitude          Float?
+  location           String
+  city               String             @default("Chandigarh")
+  images             String[]
+  rentalRules        String[]           @default([])
+  includedItems      String[]           @default([])
+  minRentalDays      Int                @default(1)
+  maxRentalDays      Int                @default(30)
+  isAvailable        Boolean            @default(true)
+  featured           Boolean            @default(false)
+  viewsCount         Int                @default(0)
+  totalBookings      Int                @default(0)
+  rating             Float              @default(0)
+  totalReviews       Int                @default(0)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
 
-  owner     User       @relation(fields: [ownerId], references: [id])
-  bookings  Booking[]
-  reviews   Review[]
-  wishlists Wishlist[]
+  owner              User                @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  categoryRel        Category?           @relation(fields: [categoryId], references: [id])
+  locationRel        Location?           @relation(fields: [locationId], references: [id])
+  listingImages      ListingImage[]
+  availabilityBlocks AvailabilityBlock[]
+  bookings           Booking[]
+  bookingItems       BookingItem[]
+  reviews            Review[]
+  wishlists          Wishlist[]
+  messages           Message[]
+  reports            Report[]
 
+  @@index([ownerId])
+  @@index([category])
+  @@index([city])
+  @@index([isAvailable, status])
+  @@index([pricePerDay])
   @@map("listings")
 }
 
+model ListingImage {
+  id        String   @id @default(cuid())
+  listingId String
+  url       String
+  publicId  String?
+  caption   String?
+  sortOrder Int      @default(0)
+  isPrimary Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  listing Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@index([listingId])
+  @@map("listing_images")
+}
+
+model AvailabilityBlock {
+  id        String   @id @default(cuid())
+  listingId String
+  bookingId String?
+  startDate DateTime
+  endDate   DateTime
+  reason    String   @default("BOOKED")
+  createdAt DateTime @default(now())
+
+  listing Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@index([listingId, startDate, endDate])
+  @@map("availability_blocks")
+}
+
 model Booking {
-  id            String        @id @default(cuid())
-  listingId     String
-  renterId      String
-  startDate     DateTime
-  endDate       DateTime
-  rentalAmount  Float
-  depositAmount Float
-  totalAmount   Float
-  status        BookingStatus @default(PENDING)
-  createdAt     DateTime      @default(now())
-  updatedAt     DateTime      @updatedAt
+  id                 String        @id @default(cuid())
+  bookingCode        String        @unique
+  listingId          String
+  renterId           String
+  startDate          DateTime
+  endDate            DateTime
+  daysCount          Int           @default(1)
+  rentalAmount       Float
+  serviceFee         Float         @default(0)
+  depositAmount      Float
+  totalAmount        Float
+  status             BookingStatus @default(PENDING)
+  depositStatus      DepositStatus @default(PENDING)
+  renterNotes        String?
+  ownerNotes         String?
+  cancellationReason String?
+  handoverAt         DateTime?
+  returnedAt         DateTime?
+  cancelledAt        DateTime?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
 
-  listing  Listing  @relation(fields: [listingId], references: [id])
-  renter   User     @relation("RenterBookings", fields: [renterId], references: [id])
+  listing  Listing       @relation(fields: [listingId], references: [id])
+  renter   User          @relation("RenterBookings", fields: [renterId], references: [id])
+  items    BookingItem[]
   payment  Payment?
+  refunds  Refund[]
   review   Review?
+  payout   OwnerPayout?
+  disputes Dispute[]
+  messages Message[]
 
+  @@index([listingId, startDate, endDate])
+  @@index([renterId])
+  @@index([status])
   @@map("bookings")
 }
 
+model BookingItem {
+  id          String   @id @default(cuid())
+  bookingId   String
+  listingId   String
+  name        String
+  quantity    Int      @default(1)
+  pricePerDay Float
+  days        Int
+  subtotal    Float
+  createdAt   DateTime @default(now())
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  listing Listing @relation(fields: [listingId], references: [id])
+
+  @@index([bookingId])
+  @@map("booking_items")
+}
+
 model Payment {
-  id              String        @id @default(cuid())
-  bookingId       String        @unique
-  amount          Float
-  status          PaymentStatus @default(PENDING)
-  paymentProvider String?
-  transactionId   String?
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
+  id                String        @id @default(cuid())
+  bookingId         String        @unique
+  amount            Float
+  currency          String        @default("INR")
+  status            PaymentStatus @default(PENDING)
+  paymentProvider   String?       @default("RAZORPAY")
+  method            String?
+  transactionId     String?
+  razorpayOrderId   String?       @unique
+  razorpayPaymentId String?
+  razorpaySignature String?
+  failureReason     String?
+  capturedAt        DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
 
-  booking Booking @relation(fields: [bookingId], references: [id])
+  booking Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  refunds Refund[]
 
+  @@index([status])
   @@map("payments")
 }
 
+model Refund {
+  id               String       @id @default(cuid())
+  paymentId        String
+  bookingId        String
+  amount           Float
+  reason           String
+  status           RefundStatus @default(PENDING)
+  razorpayRefundId String?
+  processedAt      DateTime?
+  createdAt        DateTime     @default(now())
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([bookingId])
+  @@map("refunds")
+}
+
 model Review {
-  id         String   @id @default(cuid())
-  bookingId  String   @unique
-  listingId  String
-  reviewerId String
-  rating     Float
-  comment    String
-  createdAt  DateTime @default(now())
+  id                  String   @id @default(cuid())
+  bookingId           String   @unique
+  listingId           String
+  reviewerId          String
+  rating              Float
+  cleanlinessRating   Float    @default(5)
+  communicationRating Float    @default(5)
+  valueRating         Float    @default(5)
+  comment             String
+  ownerReply          String?
+  isFlagged           Boolean  @default(false)
+  isApproved          Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
 
-  booking  Booking @relation(fields: [bookingId], references: [id])
-  listing  Listing @relation(fields: [listingId], references: [id])
-  reviewer User    @relation("ReviewAuthor", fields: [reviewerId], references: [id])
+  booking  Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  listing  Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  reviewer User    @relation("ReviewAuthor", fields: [reviewerId], references: [id], onDelete: Cascade)
 
+  @@index([listingId])
+  @@index([reviewerId])
   @@map("reviews")
 }
 
@@ -156,11 +407,143 @@ model Wishlist {
   listingId String
   createdAt DateTime @default(now())
 
-  user    User    @relation(fields: [userId], references: [id])
-  listing Listing @relation(fields: [listingId], references: [id])
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  listing Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
 
   @@unique([userId, listingId])
+  @@index([userId])
   @@map("wishlists")
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  title     String
+  message   String
+  type      String   @default("SYSTEM")
+  link      String?
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
+
+model Message {
+  id         String   @id @default(cuid())
+  senderId   String
+  receiverId String
+  listingId  String?
+  bookingId  String?
+  content    String
+  isRead     Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  sender   User     @relation("SentMessages", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver User     @relation("ReceivedMessages", fields: [receiverId], references: [id], onDelete: Cascade)
+  listing  Listing? @relation(fields: [listingId], references: [id], onDelete: SetNull)
+  booking  Booking? @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+
+  @@index([senderId, receiverId])
+  @@index([receiverId, isRead])
+  @@map("messages")
+}
+
+model Report {
+  id           String       @id @default(cuid())
+  reporterId   String
+  listingId    String?
+  targetUserId String?
+  reason       String
+  details      String
+  status       ReportStatus @default(OPEN)
+  adminNotes   String?
+  resolvedAt   DateTime?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  reporter   User     @relation("ReporterReports", fields: [reporterId], references: [id], onDelete: Cascade)
+  listing    Listing? @relation(fields: [listingId], references: [id], onDelete: SetNull)
+  targetUser User?    @relation("TargetUserReports", fields: [targetUserId], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@map("reports")
+}
+
+model Dispute {
+  id              String        @id @default(cuid())
+  bookingId       String
+  initiatorId     String
+  reason          String
+  description     String
+  claimAmount     Float         @default(0)
+  status          DisputeStatus @default(OPEN)
+  resolutionNotes String?
+  resolvedAmount  Float?
+  resolvedAt      DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  booking   Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  initiator User    @relation("DisputeInitiator", fields: [initiatorId], references: [id], onDelete: Cascade)
+
+  @@index([bookingId])
+  @@index([status])
+  @@map("disputes")
+}
+
+model OwnerPayout {
+  id           String       @id @default(cuid())
+  ownerId      String
+  bookingId    String       @unique
+  grossAmount  Float
+  platformFee  Float
+  netAmount    Float
+  status       PayoutStatus @default(PENDING)
+  payoutMethod String       @default("UPI")
+  referenceId  String?
+  paidAt       DateTime?
+  createdAt    DateTime     @default(now())
+
+  owner   User    @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, status])
+  @@map("owner_payouts")
+}
+
+model AdminActivityLog {
+  id         String   @id @default(cuid())
+  adminId    String
+  action     String
+  targetType String
+  targetId   String
+  details    String?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  admin User @relation(fields: [adminId], references: [id], onDelete: Cascade)
+
+  @@index([adminId])
+  @@index([createdAt])
+  @@map("admin_activity_logs")
+}
+
+model PasswordResetToken {
+  id        String   @id @default(cuid())
+  userId    String
+  token     String   @unique
+  purpose   String   @default("PASSWORD_RESET")
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([token])
+  @@map("password_reset_tokens")
 }
 
 model ItemRequest {
@@ -174,7 +557,7 @@ model ItemRequest {
   status    ItemRequestStatus @default(OPEN)
   createdAt DateTime          @default(now())
 
-  user User @relation(fields: [userId], references: [id])
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("item_requests")
 }

@@ -1,23 +1,80 @@
-// Types matching the Prisma schema, used throughout the app
+// Comprehensive TypeScript interfaces matching prisma/schema.prisma for Rento 2.0
 
 export type UserRole = "RENTER" | "OWNER" | "ADMIN";
 export type VerificationStatus = "UNVERIFIED" | "PENDING" | "VERIFIED";
 export type ListingCondition = "NEW" | "LIKE_NEW" | "GOOD" | "FAIR";
-export type BookingStatus = "PENDING" | "CONFIRMED" | "ACTIVE" | "COMPLETED" | "CANCELLED";
-export type PaymentStatus = "PENDING" | "COMPLETED" | "FAILED" | "REFUNDED";
+export type ListingStatus = "ACTIVE" | "PAUSED" | "PENDING_REVIEW" | "REJECTED";
+export type CancellationPolicy = "FLEXIBLE" | "MODERATE" | "STRICT";
+export type BookingStatus =
+  | "PENDING"
+  | "APPROVED"
+  | "CONFIRMED"
+  | "ACTIVE"
+  | "COMPLETED"
+  | "CANCELLED"
+  | "REJECTED"
+  | "DISPUTED";
+export type DepositStatus =
+  | "PENDING"
+  | "HELD"
+  | "REFUNDED"
+  | "PARTIALLY_DEDUCTED"
+  | "FORFEITED";
+export type PaymentStatus =
+  | "PENDING"
+  | "COMPLETED"
+  | "FAILED"
+  | "REFUNDED"
+  | "PARTIALLY_REFUNDED";
+export type RefundStatus = "PENDING" | "PROCESSED" | "FAILED";
+export type PayoutStatus = "PENDING" | "PROCESSING" | "PAID" | "FAILED";
+export type ReportStatus = "OPEN" | "UNDER_REVIEW" | "RESOLVED" | "DISMISSED";
+export type DisputeStatus = "OPEN" | "UNDER_REVIEW" | "RESOLVED" | "CLOSED";
 export type ItemRequestStatus = "OPEN" | "FULFILLED" | "CLOSED";
+
+export interface Profile {
+  id: string;
+  userId: string;
+  govIdType?: string | null;
+  govIdLast4?: string | null;
+  kycDocumentUrl?: string | null;
+  bankAccountLast4?: string | null;
+  upiId?: string | null;
+  addressLine?: string | null;
+  state?: string | null;
+  pincode?: string | null;
+  preferredCities?: string[];
+  emailNotifications: boolean;
+  smsNotifications: boolean;
+  responseRate: number;
+  responseTimeMinutes: number;
+}
 
 export interface User {
   id: string;
   name: string;
   email: string;
-  phone?: string;
+  phone?: string | null;
   role: UserRole;
   rating: number;
   totalReviews: number;
   verificationStatus: VerificationStatus;
-  avatarUrl?: string;
+  emailVerified?: boolean;
+  isSuspended?: boolean;
+  avatarUrl?: string | null;
+  bio?: string | null;
+  city?: string | null;
   createdAt: string;
+  profile?: Profile | null;
+}
+
+export interface AvailabilityBlock {
+  id: string;
+  listingId: string;
+  bookingId?: string | null;
+  startDate: string;
+  endDate: string;
+  reason: string;
 }
 
 export interface Listing {
@@ -27,44 +84,94 @@ export interface Listing {
   description: string;
   category: string;
   condition: ListingCondition;
+  status?: ListingStatus;
+  cancellationPolicy?: CancellationPolicy;
   pricePerDay: number;
   securityDeposit: number;
   latitude: number;
   longitude: number;
   location: string;
+  city?: string;
   images: string[];
+  rentalRules?: string[];
+  includedItems?: string[];
+  minRentalDays?: number;
+  maxRentalDays?: number;
   isAvailable: boolean;
+  featured?: boolean;
+  viewsCount?: number;
   totalBookings: number;
   rating: number;
   totalReviews: number;
   createdAt: string;
   owner?: User;
   distance?: number;
+  availabilityBlocks?: AvailabilityBlock[];
 }
 
-export interface Booking {
+export interface BookingItem {
   id: string;
+  bookingId: string;
   listingId: string;
-  renterId: string;
-  startDate: string;
-  endDate: string;
-  rentalAmount: number;
-  depositAmount: number;
-  totalAmount: number;
-  status: BookingStatus;
-  createdAt: string;
-  listing?: Listing;
-  renter?: User;
+  name: string;
+  quantity: number;
+  pricePerDay: number;
+  days: number;
+  subtotal: number;
 }
 
 export interface Payment {
   id: string;
   bookingId: string;
   amount: number;
+  currency?: string;
   status: PaymentStatus;
-  paymentProvider?: string;
-  transactionId?: string;
+  paymentProvider?: string | null;
+  method?: string | null;
+  transactionId?: string | null;
+  razorpayOrderId?: string | null;
+  razorpayPaymentId?: string | null;
   createdAt: string;
+}
+
+export interface Refund {
+  id: string;
+  paymentId: string;
+  bookingId: string;
+  amount: number;
+  reason: string;
+  status: RefundStatus;
+  razorpayRefundId?: string | null;
+  processedAt?: string | null;
+  createdAt: string;
+}
+
+export interface Booking {
+  id: string;
+  bookingCode?: string;
+  listingId: string;
+  renterId: string;
+  startDate: string;
+  endDate: string;
+  daysCount?: number;
+  rentalAmount: number;
+  serviceFee?: number;
+  depositAmount: number;
+  totalAmount: number;
+  status: BookingStatus;
+  depositStatus?: DepositStatus;
+  renterNotes?: string | null;
+  ownerNotes?: string | null;
+  cancellationReason?: string | null;
+  handoverAt?: string | null;
+  returnedAt?: string | null;
+  cancelledAt?: string | null;
+  createdAt: string;
+  listing?: Listing;
+  renter?: User;
+  payment?: Payment | null;
+  refunds?: Refund[];
+  review?: Review | null;
 }
 
 export interface Review {
@@ -73,9 +180,16 @@ export interface Review {
   listingId: string;
   reviewerId: string;
   rating: number;
+  cleanlinessRating?: number;
+  communicationRating?: number;
+  valueRating?: number;
   comment: string;
+  ownerReply?: string | null;
+  isFlagged?: boolean;
+  isApproved?: boolean;
   createdAt: string;
   reviewer?: User;
+  listing?: Listing;
 }
 
 export interface WishlistItem {
@@ -83,6 +197,89 @@ export interface WishlistItem {
   userId: string;
   listingId: string;
   createdAt: string;
+}
+
+export interface Notification {
+  id: string;
+  userId: string;
+  title: string;
+  message: string;
+  type: string;
+  link?: string | null;
+  isRead: boolean;
+  createdAt: string;
+}
+
+export interface Message {
+  id: string;
+  senderId: string;
+  receiverId: string;
+  listingId?: string | null;
+  bookingId?: string | null;
+  content: string;
+  isRead: boolean;
+  createdAt: string;
+  sender?: User;
+  receiver?: User;
+  listing?: Listing;
+}
+
+export interface Report {
+  id: string;
+  reporterId: string;
+  listingId?: string | null;
+  targetUserId?: string | null;
+  reason: string;
+  details: string;
+  status: ReportStatus;
+  adminNotes?: string | null;
+  resolvedAt?: string | null;
+  createdAt: string;
+  reporter?: User;
+  listing?: Listing;
+  targetUser?: User;
+}
+
+export interface Dispute {
+  id: string;
+  bookingId: string;
+  initiatorId: string;
+  reason: string;
+  description: string;
+  claimAmount: number;
+  status: DisputeStatus;
+  resolutionNotes?: string | null;
+  resolvedAmount?: number | null;
+  resolvedAt?: string | null;
+  createdAt: string;
+  booking?: Booking;
+  initiator?: User;
+}
+
+export interface OwnerPayout {
+  id: string;
+  ownerId: string;
+  bookingId: string;
+  grossAmount: number;
+  platformFee: number;
+  netAmount: number;
+  status: PayoutStatus;
+  payoutMethod: string;
+  referenceId?: string | null;
+  paidAt?: string | null;
+  createdAt: string;
+  booking?: Booking;
+}
+
+export interface AdminActivityLog {
+  id: string;
+  adminId: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  details?: string | null;
+  createdAt: string;
+  admin?: User;
 }
 
 export interface ItemRequest {
@@ -102,4 +299,14 @@ export interface Category {
   slug: string;
   icon: string;
   count: number;
+  description?: string;
+  imageUrl?: string;
+}
+
+export interface LocationHub {
+  name: string;
+  city: string;
+  state: string;
+  latitude: number;
+  longitude: number;
 }
