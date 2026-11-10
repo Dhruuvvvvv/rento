@@ -53,15 +53,6 @@ export function Footer() {
           </div>
         </div>
 
-        {/* Bottom */}
-        <div className="border-t border-border mt-8 pt-8 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <p className="text-sm text-muted-foreground">
-            © 2024 Rento. All rights reserved.
-          </p>
-          <p className="text-xs text-muted-foreground">
-            A Software Engineering Project — Mid-Semester Build
-          </p>
-        </div>
       </div>
     </footer>
   );
