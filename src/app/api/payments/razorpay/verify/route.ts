@@ -18,7 +18,7 @@ const getRazorpaySecret = () =>
     ? process.env.RAZORPAY_KEY_SECRET
     : "rento_razorpay_test_secret_2026";
 
-export function verifyRazorpaySignature(
+function verifyRazorpaySignature(
   orderId: string,
   paymentId: string,
   signature: string,
@@ -174,3 +174,4 @@ export async function POST(request: NextRequest) {
     );
   }
 }
+

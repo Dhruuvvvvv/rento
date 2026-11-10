@@ -1,69 +1,92 @@
-# Rento — Peer-to-Peer Local Rental & Equipment Marketplace
+# Rento 2.0 — Verified Peer-to-Peer Equipment & Gear Rental Marketplace
 
-> **Version 1.0 (Mid-Semester Evaluation Build)**  
-> Software Engineering Project — Modern, responsive MVP prototype for local peer-to-peer equipment and everyday item rentals.
+Rento 2.0 is a full-stack, production-ready peer-to-peer equipment rental marketplace engineered for the Indian market (Patiala, Chandigarh, Mohali, Delhi NCR, Amritsar). It connects KYC-verified equipment owners with creators, engineers, and students through a server-validated booking engine and Razorpay escrow deposit ledger.
 
 ---
 
-## Quick Start
+## 1. Architecture & Technology Stack
+
+- **Framework**: Next.js 16.3.4 (App Router, Webpack build pipeline, Next.js 16 `src/proxy.ts` security & RBAC layer)
+- **Frontend**: React 19.2.8, TypeScript, Tailwind CSS 4, Radix UI, Lucide React
+- **Typography & Design System ("Tactile Field & Studio Ledger")**:
+  - Display: `Bricolage Grotesque`
+  - UI & Body: `Public Sans`
+  - Financial & Coordinate Ledger: `JetBrains Mono` (`tabular-nums`)
+  - Palette: Warm Mineral Stone (`#F6F5F1`), Elevated Alabaster (`#FFFFFF`), Obsidian Ink (`#111615`), Deep Spruce Teal (`#0B4F4A`), Vermilion Copper (`#D95D39`)
+- **Database & ORM**: PostgreSQL (Neon Serverless Postgres 18) + Prisma 7.10.0 (`@prisma/adapter-pg` + `pg.Pool`)
+- **Authentication & Security**: `bcryptjs` (cost factor 12) password hashing, HTTP-only HS256 JWT session cookies (`jose`), RBAC guards (`RENTER`, `OWNER`, `ADMIN`), Zod input validation, and IP rate limiting
+- **Payments & Escrow**: Razorpay Order API, Checkout integration, HMAC-SHA256 signature verification, Webhook handler (`/api/payments/razorpay/webhook`), and automated refund calculations
+- **Testing**: Vitest 5 (Unit & Security tests) + Playwright (End-to-End Chromium tests across Desktop, Tablet, and Mobile viewports)
+
+---
+
+## 2. Environment Variables (`.env`)
+
+Copy `.env.example` to `.env` and configure the following variables:
+
+```env
+# PostgreSQL Connection (Neon / Supabase / Local Postgres)
+DATABASE_URL="postgresql://user:password@host:5432/rento?sslmode=require"
+
+# JWT Session Secret (minimum 32 characters)
+JWT_SECRET="rento-production-jwt-secret-key-2026"
+
+# Razorpay Credentials (Test or Live Mode)
+RAZORPAY_KEY_ID="rzp_test_your_key_id"
+RAZORPAY_KEY_SECRET="your_key_secret"
+RAZORPAY_WEBHOOK_SECRET="your_webhook_secret"
+NEXT_PUBLIC_RAZORPAY_KEY_ID="rzp_test_your_key_id"
+```
+
+> **Note on Razorpay Credentials**: When `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` are provided, `/api/payments/razorpay/order` creates live/test orders directly against `https://api.razorpay.com/v1/orders`. When running locally without live credentials, Rento operates in deterministic Razorpay Test Simulation Mode with real HMAC-SHA256 signature verification so the entire booking, failure recovery, and escrow receipt lifecycle can be tested end-to-end.
+
+---
+
+## 3. Local Setup & Database Initialization
 
 ```bash
 # 1. Install dependencies
 npm install
 
-# 2. Run the development server
-npm run dev
+# 2. Generate Prisma 7 Client & push relational schema to PostgreSQL
+npx prisma generate
+npx prisma db push
 
-# 3. Build for production (optional check)
-npm run build
+# 3. Seed database with verified users, categories, locations, listings, bookings & reviews
+npx tsx prisma/seed.ts
+
+# 4. Start development server
+npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) to explore Rento.
+### Seeded Demo Accounts (Password for all: `password123`)
+| Role | Email | Name | City |
+| :--- | :--- | :--- | :--- |
+| **Renter** | `sneha@example.com` | Sneha Gupta | Patiala |
+| **Owner** | `arjun@example.com` | Arjun Sharma | Patiala |
+| **Owner** | `priya@example.com` | Priya Kaur | Chandigarh |
+| **Admin** | `admin@rento.com` | Rento Trust & Admin | Chandigarh |
 
 ---
 
-## Tech Stack
+## 4. Testing & Quality Verification
 
-- **Framework**: Next.js 16 (App Router) + React 19
-- **Language**: TypeScript (strict mode, zero `any`)
-- **Styling**: Tailwind CSS + Custom Design Tokens (Deep Teal Brand Palette)
-- **UI Primitives**: Radix UI + Lucide React Icons
-- **Data Validation**: Zod
-- **Database / Schema**: Prisma ORM (with PostgreSQL-ready `schema.prisma`)
-- **State Management**: React Context (`AuthContext`, `BookingContext`) with `localStorage` persistence
+```bash
+# Run Unit & Security Tests (Pricing, Discounts, Date Conflicts, Refunds, Auth, HMAC)
+npx vitest run
 
----
+# Run Production Build
+npm run build
 
-## Implemented Pages & Routes
-
-| Route | Page | Description |
-| :--- | :--- | :--- |
-| `/` | **Home Page** | Hero search bar, Popular Categories, Featured Listings, How It Works, Owner CTA |
-| `/browse` | **Browse Catalog** | Search bar, Category filters, Sorting (Price, Rating, Distance), Responsive Grid |
-| `/listing/[id]` | **Listing Details** | Photo gallery, Owner info, Condition, Interactive Date & Price Calculator, Reviews |
-| `/booking/[id]` | **Booking Flow** | 3-Step Flow: Review $\rightarrow$ Demo Card Payment $\rightarrow$ Confirmation State |
-| `/rentals` | **My Rentals** | Upcoming and Past rentals with dynamic booking synchronization & cancellation |
-| `/wishlist` | **Wishlist** | Favorited items saved across reloads via `localStorage` |
-| `/owner` | **Owner Dashboard** | 4 Metric Cards (Earnings, Rentals, Rating), Listing table, Management actions |
-| `/owner/listings/new` | **Create Listing** | Multi-section form with Zod schema validation & success screen |
-| `/login` | **Login** | Demo authentication form + Google sign-in button |
-| `/register` | **Register** | Account creation with dual role selection (*Renter* vs *Owner*) |
-| `/profile` | **Profile** | User details, verification badges, rental history, settings placeholders |
-| `/admin` | **Admin Dashboard** | Platform statistics and Users/Listings/Bookings tables with demo actions |
+# Run End-to-End Playwright Browser Tests
+npx playwright test
+```
 
 ---
 
-## Key Features That Work End-to-End
+## 5. Production Deployment Checklist (Vercel / Railway / Docker)
 
-1. **Discovery & Search**: Browse 15 realistic items across 7 categories with real-time text and category filtering.
-2. **Dynamic Price Calculator**: Select any start and end date on any listing to see immediate day calculation, daily rate multiplication, and security deposit addition.
-3. **Complete Booking Lifecycle**: Request to book $\rightarrow$ review cost breakdown $\rightarrow$ submit demo payment $\rightarrow$ receive unique `RNT-XXXXXX` reference $\rightarrow$ view booking inside **My Rentals**.
-4. **Wishlist State**: Toggle hearts on cards anywhere in the app to save/remove items instantly with persistent storage.
-5. **Listing Creation**: Input item title, pricing, deposits, and image URLs with strict input validation.
-
----
-
-## Detailed Documentation
-
-For full architectural details, data flow diagrams, Prisma models, and the Phase 2 implementation roadmap, see:
-- [**DOCUMENTATION.md**](./DOCUMENTATION.md)
+1. Provision a PostgreSQL 16+ database (e.g., Neon or Supabase) and set `DATABASE_URL`.
+2. Set `JWT_SECRET` to a cryptographically random 64-character hex string.
+3. Configure `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET`, and point your Razorpay Dashboard Webhook URL to `https://<your-domain>/api/payments/razorpay/webhook`.
+4. Run `npx prisma db push` during your CI/CD release phase before `npm run build`.

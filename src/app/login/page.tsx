@@ -3,16 +3,18 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/contexts/auth-context";
+import { useToast } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import Link from "next/link";
-import { Package2 } from "lucide-react";
+import { Package, ShieldCheck, Sparkles, Lock } from "lucide-react";
 
 export default function LoginPage() {
   const router = useRouter();
   const { login } = useAuth();
-  
+  const { toast } = useToast();
+
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -23,92 +25,154 @@ export default function LoginPage() {
       setError("Please fill in all fields");
       return;
     }
-    
+
     const success = login(email, password);
     if (success) {
-      router.push("/browse");
+      toast({
+        title: "Signed in to Rento",
+        description: `Welcome back, ${email}`,
+        variant: "success",
+      });
+      if (email.toLowerCase().includes("admin")) {
+        router.push("/admin");
+      } else {
+        router.push("/browse");
+      }
     } else {
       setError("Invalid credentials");
     }
   };
 
+  const quickLogin = (demoEmail: string, roleLabel: string, redirectPath: string) => {
+    login(demoEmail, "password123");
+    toast({
+      title: `Signed in as ${roleLabel}`,
+      description: `Active session: ${demoEmail}`,
+      variant: "success",
+    });
+    router.push(redirectPath);
+  };
+
   return (
-    <div className="min-h-[80vh] flex items-center justify-center p-4">
-      <div className="w-full max-w-md space-y-8">
+    <div className="min-h-[85vh] flex items-center justify-center p-4 py-12 bg-ledger-grid">
+      <div className="w-full max-w-md space-y-6">
         <div className="flex flex-col items-center text-center">
-          <Link href="/" className="flex items-center gap-2 mb-6">
-            <div className="w-10 h-10 bg-primary text-primary-foreground rounded-xl flex items-center justify-center">
-              <Package2 className="w-6 h-6" />
+          <Link href="/" className="flex items-center gap-2.5 mb-5">
+            <div className="w-10 h-10 bg-primary text-primary-foreground rounded-xl flex items-center justify-center shadow-xs">
+              <Package className="w-5 h-5" />
             </div>
-            <span className="font-bold text-2xl tracking-tight text-primary">Rento</span>
+            <span className="font-extrabold font-display text-2xl tracking-tight text-foreground">
+              Rento
+            </span>
           </Link>
-          <h1 className="text-2xl font-bold tracking-tight">Welcome back</h1>
-          <p className="text-muted-foreground mt-2">Enter your credentials to access your account</p>
+          <h1 className="text-2xl sm:text-3xl font-extrabold font-display tracking-tight text-foreground">
+            Welcome back
+          </h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Sign in to manage your equipment bookings, listings, and escrow payouts
+          </p>
         </div>
 
-        <div className="bg-card border shadow-sm rounded-2xl p-6 md:p-8">
+        <div className="bg-card border border-border shadow-md rounded-2xl p-6 sm:p-8 space-y-6">
           <form onSubmit={handleSubmit} className="space-y-4">
             {error && (
-              <div className="p-3 text-sm text-destructive bg-destructive/10 rounded-md">
+              <div className="p-3 text-xs font-medium text-destructive bg-destructive/10 border border-destructive/20 rounded-lg">
                 {error}
               </div>
             )}
-            
-            <div className="space-y-2">
+
+            <div className="space-y-1.5">
               <Label htmlFor="email">Email</Label>
-              <Input 
-                id="email" 
-                type="email" 
+              <Input
+                id="email"
+                type="email"
                 placeholder="you@example.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
               />
             </div>
-            
-            <div className="space-y-2">
+
+            <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <Label htmlFor="password">Password</Label>
-                <Link href="#" className="text-sm text-primary hover:underline">Forgot password?</Link>
+                <Link
+                  href="/forgot-password"
+                  className="text-xs font-semibold text-primary hover:underline"
+                >
+                  Forgot password?
+                </Link>
               </div>
-              <Input 
-                id="password" 
-                type="password" 
+              <Input
+                id="password"
+                type="password"
+                placeholder="••••••••"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />
             </div>
 
-            <Button type="submit" className="w-full h-11 mt-2">
+            <Button type="submit" className="w-full h-11 font-bold gap-2">
+              <Lock className="w-4 h-4" />
               Login
             </Button>
           </form>
 
-          <div className="relative my-6">
-            <div className="absolute inset-0 flex items-center">
-              <span className="w-full border-t" />
+          {/* Instant Role Evaluation Bar */}
+          <div className="pt-5 border-t border-border space-y-3">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-mono uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                <Sparkles className="w-3.5 h-3.5 text-primary" />
+                Instant Demo Accounts
+              </span>
+              <span className="text-[11px] text-muted-foreground font-mono">
+                pw: password123
+              </span>
             </div>
-            <div className="relative flex justify-center text-xs uppercase">
-              <span className="bg-card px-2 text-muted-foreground">Or</span>
+            <div className="grid grid-cols-3 gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  quickLogin("sneha@example.com", "Verified Renter", "/browse")
+                }
+              >
+                Renter
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  quickLogin("arjun@example.com", "Gear Owner", "/owner")
+                }
+              >
+                Owner
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  quickLogin("admin@rento.com", "Platform Admin", "/admin")
+                }
+              >
+                Admin
+              </Button>
             </div>
           </div>
 
-          <Button 
-            variant="outline" 
-            className="w-full h-11"
-            onClick={() => {
-              alert("Google login demo not implemented. Please use email/password.");
-            }}
-          >
-            <svg viewBox="0 0 24 24" className="w-5 h-5 mr-2" aria-hidden="true"><path d="M12.0003 4.75C13.7703 4.75 15.3553 5.36002 16.6053 6.54998L20.0303 3.125C17.9502 1.19 15.2353 0 12.0003 0C7.31028 0 3.25527 2.69 1.28027 6.60998L5.27028 9.70498C6.21525 6.86002 8.87028 4.75 12.0003 4.75Z" fill="#EA4335"></path><path d="M23.49 12.275C23.49 11.49 23.415 10.73 23.3 10H12V14.51H18.47C18.18 15.99 17.34 17.25 16.08 18.1L19.945 21.1C22.2 19.01 23.49 15.92 23.49 12.275Z" fill="#4285F4"></path><path d="M5.26498 14.2949C5.02498 13.5699 4.88501 12.7999 4.88501 11.9999C4.88501 11.1999 5.01998 10.4299 5.26498 9.7049L1.275 6.60986C0.46 8.22986 0 10.0599 0 11.9999C0 13.9399 0.46 15.7699 1.28 17.3899L5.26498 14.2949Z" fill="#FBBC05"></path><path d="M12.0004 24C15.2404 24 17.9654 22.935 19.9454 21.095L16.0804 18.095C15.0054 18.82 13.6204 19.245 12.0004 19.245C8.8704 19.245 6.21537 17.135 5.26538 14.29L1.27539 17.385C3.25539 21.31 7.3104 24 12.0004 24Z" fill="#34A853"></path></svg>
-            Continue with Google
-          </Button>
-
-          <p className="text-center text-sm text-muted-foreground mt-6">
-            Don't have an account?{" "}
-            <Link href="/register" className="text-primary hover:underline font-medium">
+          <p className="text-center text-xs text-muted-foreground pt-2">
+            Don&apos;t have an account?{" "}
+            <Link href="/register" className="text-primary hover:underline font-bold">
               Sign up
             </Link>
           </p>
+        </div>
+
+        <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
+          <ShieldCheck className="w-4 h-4 text-primary" />
+          <span>Protected by HTTP-only JWT Sessions &amp; KYC Verification</span>
         </div>
       </div>
     </div>

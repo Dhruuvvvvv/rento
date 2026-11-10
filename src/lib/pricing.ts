@@ -100,6 +100,42 @@ export function calculateBookingBreakdown(
   };
 }
 
+export function getDurationDiscountRate(days: number): number {
+  if (days >= 14) return 0.15;
+  if (days >= 7) return 0.1;
+  if (days >= 3) return 0.05;
+  return 0;
+}
+
+export function computeBookingFinancials(input: {
+  startDate: Date | string;
+  endDate: Date | string;
+  pricePerDay: number;
+  deposit: number;
+  quantity?: number;
+}) {
+  const qty = Math.max(input.quantity || 1, 1);
+  const breakdown = calculateBookingBreakdown(
+    input.pricePerDay * qty,
+    input.deposit * qty,
+    input.startDate,
+    input.endDate
+  );
+  const ownerCommission = Math.round(breakdown.rentalAmount * 0.05);
+  const ownerNetPayout = breakdown.rentalAmount - ownerCommission;
+  return {
+    totalDays: breakdown.daysCount,
+    subtotal: breakdown.baseRentalAmount,
+    discountAmount: breakdown.discountAmount,
+    rentalAmount: breakdown.rentalAmount,
+    serviceFee: breakdown.serviceFee,
+    depositAmount: breakdown.depositAmount,
+    totalAmount: breakdown.totalAmount,
+    ownerCommission,
+    ownerNetPayout,
+  };
+}
+
 /**
  * Checks whether [requestedStart, requestedEnd] overlaps with any existing blocked/booked date range.
  * Two inclusive date ranges [A, B] and [C, D] overlap iff A <= D and C <= B.
@@ -262,3 +298,4 @@ export function calculateDistanceKm(
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   return Number((R * c).toFixed(1));
 }
+

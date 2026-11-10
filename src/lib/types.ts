@@ -83,11 +83,13 @@ export interface Listing {
   title: string;
   description: string;
   category: string;
+  categorySlug?: string;
   condition: ListingCondition;
   status?: ListingStatus;
   cancellationPolicy?: CancellationPolicy;
   pricePerDay: number;
   securityDeposit: number;
+  deposit?: number;
   latitude: number;
   longitude: number;
   location: string;
@@ -107,6 +109,7 @@ export interface Listing {
   owner?: User;
   distance?: number;
   availabilityBlocks?: AvailabilityBlock[];
+  blockedDates?: { startDate: string; endDate: string; reason?: string }[];
 }
 
 export interface BookingItem {
@@ -151,15 +154,22 @@ export interface Booking {
   bookingCode?: string;
   listingId: string;
   renterId: string;
+  ownerId?: string;
   startDate: string;
   endDate: string;
   daysCount?: number;
+  totalDays?: number;
+  subtotal?: number;
+  discountAmount?: number;
   rentalAmount: number;
   serviceFee?: number;
+  deposit?: number;
   depositAmount: number;
   totalAmount: number;
   status: BookingStatus;
+  paymentStatus?: string;
   depositStatus?: DepositStatus;
+  notes?: string | null;
   renterNotes?: string | null;
   ownerNotes?: string | null;
   cancellationReason?: string | null;
@@ -179,6 +189,8 @@ export interface Review {
   bookingId: string;
   listingId: string;
   reviewerId: string;
+  userId?: string;
+  userName?: string;
   rating: number;
   cleanlinessRating?: number;
   communicationRating?: number;
@@ -204,19 +216,26 @@ export interface Notification {
   userId: string;
   title: string;
   message: string;
+  body?: string;
   type: string;
   link?: string | null;
   isRead: boolean;
   createdAt: string;
 }
 
+export type NotificationItem = Notification;
+
 export interface Message {
   id: string;
   senderId: string;
+  senderName?: string;
   receiverId: string;
+  receiverName?: string;
   listingId?: string | null;
+  listingTitle?: string | null;
   bookingId?: string | null;
   content: string;
+  body?: string;
   isRead: boolean;
   createdAt: string;
   sender?: User;
@@ -224,9 +243,14 @@ export interface Message {
   listing?: Listing;
 }
 
+export type MessageItem = Message;
+
 export interface Report {
   id: string;
   reporterId: string;
+  reporterName?: string;
+  targetType?: string;
+  targetId?: string;
   listingId?: string | null;
   targetUserId?: string | null;
   reason: string;
@@ -239,6 +263,8 @@ export interface Report {
   listing?: Listing;
   targetUser?: User;
 }
+
+export type ReportItem = Report;
 
 export interface Dispute {
   id: string;
@@ -263,6 +289,10 @@ export interface OwnerPayout {
   grossAmount: number;
   platformFee: number;
   netAmount: number;
+  amount?: number;
+  commissionFee?: number;
+  netPayout?: number;
+  payoutRef?: string;
   status: PayoutStatus;
   payoutMethod: string;
   referenceId?: string | null;

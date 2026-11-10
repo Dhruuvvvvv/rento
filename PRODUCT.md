@@ -11,3 +11,4 @@
    - **Renters**: Search, interactive map discovery, wishlist, booking lifecycle, messaging, reviews, dispute reporting, downloadable receipts.
    - **Owners**: Inventory management, multi-image uploads, custom availability blocking, booking approval/rejection, earnings analytics, payout ledger.
    - **Admins**: Platform-wide KPI telemetry, user verification/suspension, listing moderation, dispute resolution, review moderation, audit logs.
+

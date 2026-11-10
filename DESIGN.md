@@ -51,3 +51,4 @@ Rento 2.0 combines the tactile editorial authority of a high-end camera & outdoo
   - Only `transform` and `opacity` animated on UI elements; never `transition: all`.
   - Hover lift/zoom gated behind `@media (hover: hover) and (pointer: fine)`.
   - `@media (prefers-reduced-motion: reduce)` collapses all spatial motion to `150ms` opacity fades.
+

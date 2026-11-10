@@ -1086,6 +1086,8 @@ export const mockOwnerPayouts: OwnerPayout[] = [
   },
 ];
 
+export const mockPayouts = mockOwnerPayouts;
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 export function getListingById(id: string): Listing | undefined {

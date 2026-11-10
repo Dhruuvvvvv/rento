@@ -1,20 +1,38 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+import {
+  Bricolage_Grotesque,
+  Public_Sans,
+  JetBrains_Mono,
+} from "next/font/google";
 import "./globals.css";
 import { Navbar } from "@/components/navbar";
 import { Footer } from "@/components/footer";
 import { AuthProvider } from "@/contexts/auth-context";
 import { BookingProvider } from "@/contexts/booking-context";
+import { ToastProvider } from "@/components/ui/toast";
 
-const inter = Inter({
+const bricolage = Bricolage_Grotesque({
   subsets: ["latin"],
-  variable: "--font-inter",
+  variable: "--font-bricolage",
+  weight: ["600", "700", "800"],
+});
+
+const publicSans = Public_Sans({
+  subsets: ["latin"],
+  variable: "--font-public-sans",
+  weight: ["400", "500", "600", "700"],
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  variable: "--font-jetbrains-mono",
+  weight: ["400", "500", "600"],
 });
 
 export const metadata: Metadata = {
-  title: "Rento — Rent What You Need, Share What You Own",
+  title: "Rento — Verified Equipment & Gear Rental Marketplace",
   description:
-    "Peer-to-peer marketplace for renting cameras, tools, electronics, camping gear and more from people near you.",
+    "Rent cinema cameras, precision power tools, pro audio, and expedition gear from verified owners near you with escrow deposit protection.",
 };
 
 export default function RootLayout({
@@ -23,15 +41,20 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
-      <body className={`${inter.variable} font-sans antialiased min-h-screen flex flex-col`}>
-        <AuthProvider>
-          <BookingProvider>
-            <Navbar />
-            <main className="flex-1">{children}</main>
-            <Footer />
-          </BookingProvider>
-        </AuthProvider>
+    <html
+      lang="en"
+      className={`${bricolage.variable} ${publicSans.variable} ${jetbrainsMono.variable}`}
+    >
+      <body className="font-sans antialiased min-h-screen flex flex-col bg-background text-foreground">
+        <ToastProvider>
+          <AuthProvider>
+            <BookingProvider>
+              <Navbar />
+              <main className="flex-1">{children}</main>
+              <Footer />
+            </BookingProvider>
+          </AuthProvider>
+        </ToastProvider>
       </body>
     </html>
   );

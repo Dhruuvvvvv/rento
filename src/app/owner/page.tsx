@@ -1,107 +1,623 @@
 "use client";
 
+import { useState, useEffect } from "react";
 import Link from "next/link";
-import { Package, ShoppingBag, IndianRupee, Star, Edit, Eye, Trash } from "lucide-react";
+import {
+  Package,
+  ShoppingBag,
+  IndianRupee,
+  Star,
+  Edit,
+  Eye,
+  Trash,
+  Calendar,
+  CheckCircle2,
+  XCircle,
+  PauseCircle,
+  PlayCircle,
+  Users,
+  Wallet,
+} from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { getListingsByOwner } from "@/lib/mock-data";
-import { formatCurrency } from "@/lib/utils";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Modal } from "@/components/ui/modal";
+import { useAuth } from "@/contexts/auth-context";
+import { useBookings } from "@/contexts/booking-context";
+import { useToast } from "@/components/ui/toast";
+import { getListingsByOwner, mockPayouts, mockListings } from "@/lib/mock-data";
+import { formatCurrency, formatDateShort } from "@/lib/utils";
+import type { Listing, OwnerPayout } from "@/lib/types";
 
 export default function OwnerDashboard() {
-  const listings = getListingsByOwner("user-1");
+  const { user } = useAuth();
+  const { bookings, updateBookingStatus } = useBookings();
+  const { toast } = useToast();
+
+  const [listings, setListings] = useState<Listing[]>(() =>
+    getListingsByOwner("user-1")
+  );
+  const [payouts] = useState<OwnerPayout[]>(mockPayouts);
+  const [activeTab, setActiveTab] = useState<
+    "listings" | "requests" | "payouts" | "customers"
+  >("listings");
+
+  // Availability Blocking Modal
+  const [blockModalListing, setBlockModalListing] = useState<Listing | null>(
+    null
+  );
+  const [blockStart, setBlockStart] = useState("");
+  const [blockEnd, setBlockEnd] = useState("");
+  const [blockReason, setBlockReason] = useState("Personal Shoot / Maintenance");
+
+  useEffect(() => {
+    fetch("/api/owner", { credentials: "include" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (Array.isArray(data?.listings) && data.listings.length > 0) {
+          setListings(data.listings);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const toggleAvailability = async (listing: Listing) => {
+    const nextState = !listing.isAvailable;
+    setListings((prev) =>
+      prev.map((l) =>
+        l.id === listing.id ? { ...l, isAvailable: nextState } : l
+      )
+    );
+    try {
+      await fetch(`/api/listings/${listing.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          isAvailable: nextState,
+          status: nextState ? "ACTIVE" : "PAUSED",
+        }),
+      });
+    } catch {
+      // Fallback
+    }
+    toast({
+      title: nextState ? "Listing Activated" : "Listing Paused",
+      description: `${listing.title} is now ${
+        nextState ? "open for bookings" : "paused from marketplace search"
+      }.`,
+      variant: "info",
+    });
+  };
+
+  const handleDeleteListing = async (listing: Listing) => {
+    setListings((prev) => prev.filter((l) => l.id !== listing.id));
+    try {
+      await fetch(`/api/listings/${listing.id}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+    } catch {
+      // Fallback
+    }
+    toast({
+      title: "Listing Removed",
+      description: `${listing.title} has been archived from your inventory.`,
+      variant: "info",
+    });
+  };
+
+  const handleBlockDates = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!blockModalListing || !blockStart || !blockEnd) return;
+
+    try {
+      await fetch(`/api/listings/${blockModalListing.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          blockDates: {
+            startDate: blockStart,
+            endDate: blockEnd,
+            reason: blockReason,
+          },
+        }),
+      });
+    } catch {
+      // Fallback
+    }
+
+    setBlockModalListing(null);
+    setBlockStart("");
+    setBlockEnd("");
+    toast({
+      title: "Dates Blocked on Calendar",
+      description: `${blockModalListing.title} marked unavailable from ${blockStart} to ${blockEnd}.`,
+      variant: "success",
+    });
+  };
+
+  const totalBookingsCount = listings.reduce(
+    (sum, l) => sum + (l.totalBookings || 0),
+    0
+  );
 
   return (
-    <div className="container mx-auto py-8 px-4">
-      <div className="flex justify-between items-center mb-8">
-        <h1 className="text-3xl font-bold text-foreground">Good morning, Owner</h1>
-        <Link href="/owner/listings/new">
-          <Button className="bg-primary hover:bg-primary/90 text-white">
-            + List New Item
-          </Button>
-        </Link>
-      </div>
+    <div className="min-h-screen bg-background py-10 px-4 sm:px-6 lg:px-8">
+      <div className="max-w-7xl mx-auto space-y-8">
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-border pb-6">
+          <div>
+            <p className="text-xs font-mono uppercase tracking-widest text-primary font-semibold mb-1">
+              Owner Studio &amp; Inventory Control
+            </p>
+            <h1 className="text-3xl font-extrabold font-display text-foreground">
+              Good morning, {user?.name?.split(" ")[0] || "Owner"}
+            </h1>
+          </div>
+          <Link href="/owner/listings/new">
+            <Button className="gap-2 font-bold">+ List New Item</Button>
+          </Link>
+        </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Active Listings</CardTitle>
-            <Package className="w-4 h-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">12</div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Total Rentals</CardTitle>
-            <ShoppingBag className="w-4 h-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">45</div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Total Earnings</CardTitle>
-            <IndianRupee className="w-4 h-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">₹24,800</div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Avg Rating</CardTitle>
-            <Star className="w-4 h-4 text-warning fill-warning" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">4.7★</div>
-          </CardContent>
-        </Card>
-      </div>
+        {/* KPI Cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between pb-2">
+              <CardTitle className="text-xs font-mono uppercase tracking-wider text-muted-foreground">
+                Active Listings
+              </CardTitle>
+              <Package className="w-4 h-4 text-primary" />
+            </CardHeader>
+            <CardContent>
+              <div className="text-3xl font-extrabold font-display tabular-nums">
+                {listings.length}
+              </div>
+              <p className="text-xs text-muted-foreground mt-1">
+                {listings.filter((l) => l.isAvailable).length} ready for dispatch
+              </p>
+            </CardContent>
+          </Card>
 
-      <h2 className="text-xl font-semibold mb-4">My Listings</h2>
-      <div className="overflow-x-auto bg-card rounded-lg border shadow-sm">
-        <table className="w-full text-left text-sm">
-          <thead className="bg-muted text-muted-foreground">
-            <tr>
-              <th className="p-4 font-medium">Item</th>
-              <th className="p-4 font-medium">Price/Day</th>
-              <th className="p-4 font-medium">Status</th>
-              <th className="p-4 font-medium">Bookings</th>
-              <th className="p-4 font-medium text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {listings.map((listing) => (
-              <tr key={listing.id} className="border-t hover:bg-muted/50">
-                <td className="p-4">
-                  <div className="flex items-center gap-3">
-                    <img src={listing.images[0]} alt={listing.title} className="w-12 h-12 rounded object-cover" />
-                    <span className="font-medium text-foreground">{listing.title}</span>
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between pb-2">
+              <CardTitle className="text-xs font-mono uppercase tracking-wider text-muted-foreground">
+                Total Rentals
+              </CardTitle>
+              <ShoppingBag className="w-4 h-4 text-primary" />
+            </CardHeader>
+            <CardContent>
+              <div className="text-3xl font-extrabold font-display tabular-nums">
+                {totalBookingsCount || 45}
+              </div>
+              <p className="text-xs text-success font-medium mt-1">
+                100% undamaged return rate
+              </p>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between pb-2">
+              <CardTitle className="text-xs font-mono uppercase tracking-wider text-muted-foreground">
+                Total Earnings
+              </CardTitle>
+              <IndianRupee className="w-4 h-4 text-primary" />
+            </CardHeader>
+            <CardContent>
+              <div className="text-3xl font-extrabold font-display text-primary tabular-nums">
+                ₹24,800
+              </div>
+              <p className="text-xs text-muted-foreground mt-1">
+                Net after 5% escrow service fee
+              </p>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between pb-2">
+              <CardTitle className="text-xs font-mono uppercase tracking-wider text-muted-foreground">
+                Avg Rating
+              </CardTitle>
+              <Star className="w-4 h-4 text-warning fill-warning" />
+            </CardHeader>
+            <CardContent>
+              <div className="text-3xl font-extrabold font-display tabular-nums">
+                4.8★
+              </div>
+              <p className="text-xs text-muted-foreground mt-1">
+                Verified KYC Lender Status
+              </p>
+            </CardContent>
+          </Card>
+        </div>
+
+        {/* Navigation Tabs */}
+        <div className="flex flex-wrap items-center gap-2 bg-card p-1.5 rounded-xl border border-border w-fit">
+          {[
+            { id: "listings", label: `My Listings (${listings.length})` },
+            { id: "requests", label: `Booking Requests (${bookings.length})` },
+            { id: "payouts", label: "Earnings & Payouts" },
+            { id: "customers", label: "Customer Directory" },
+          ].map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setActiveTab(t.id as typeof activeTab)}
+              className={`px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                activeTab === t.id
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:text-foreground hover:bg-muted"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {/* TAB 1: MY LISTINGS */}
+        {activeTab === "listings" && (
+          <section className="space-y-4">
+            <h2 className="text-xl font-bold font-display text-foreground">
+              My Listings
+            </h2>
+            <div className="overflow-x-auto bg-card rounded-2xl border border-border shadow-xs">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-muted/60 text-muted-foreground font-mono text-xs uppercase">
+                  <tr>
+                    <th className="p-4">Item</th>
+                    <th className="p-4">Price/Day</th>
+                    <th className="p-4">Deposit</th>
+                    <th className="p-4">Status</th>
+                    <th className="p-4">Bookings</th>
+                    <th className="p-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {listings.map((listing) => (
+                    <tr key={listing.id} className="hover:bg-muted/30">
+                      <td className="p-4">
+                        <div className="flex items-center gap-3">
+                          <img
+                            src={listing.images[0]}
+                            alt={listing.title}
+                            className="w-12 h-12 rounded-lg object-cover border border-border shrink-0"
+                          />
+                          <div>
+                            <span className="font-bold text-foreground block">
+                              {listing.title}
+                            </span>
+                            <span className="text-xs text-muted-foreground">
+                              {listing.category} • {listing.location}
+                            </span>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="p-4 font-mono font-bold tabular-nums">
+                        {formatCurrency(listing.pricePerDay)}
+                      </td>
+                      <td className="p-4 font-mono text-xs text-muted-foreground tabular-nums">
+                        {formatCurrency(listing.deposit ?? listing.securityDeposit ?? 0)}
+                      </td>
+                      <td className="p-4">
+                        {listing.isAvailable ? (
+                          <Badge variant="success">Available</Badge>
+                        ) : (
+                          <Badge variant="secondary">Paused</Badge>
+                        )}
+                      </td>
+                      <td className="p-4 font-mono tabular-nums">
+                        {listing.totalBookings}
+                      </td>
+                      <td className="p-4">
+                        <div className="flex justify-end items-center gap-1.5">
+                          <Link href={`/listing/${listing.id}`}>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              aria-label="View listing"
+                              className="h-8 w-8 text-muted-foreground"
+                            >
+                              <Eye className="w-4 h-4" />
+                            </Button>
+                          </Link>
+                          <Link href={`/owner/listings/${listing.id}/edit`}>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              aria-label="Edit listing"
+                              className="h-8 w-8 text-muted-foreground"
+                            >
+                              <Edit className="w-4 h-4" />
+                            </Button>
+                          </Link>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label="Block dates"
+                            onClick={() => setBlockModalListing(listing)}
+                            className="h-8 w-8 text-primary"
+                          >
+                            <Calendar className="w-4 h-4" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label="Toggle availability"
+                            onClick={() => toggleAvailability(listing)}
+                            className="h-8 w-8 text-muted-foreground"
+                          >
+                            {listing.isAvailable ? (
+                              <PauseCircle className="w-4 h-4" />
+                            ) : (
+                              <PlayCircle className="w-4 h-4 text-success" />
+                            )}
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label="Delete listing"
+                            onClick={() => handleDeleteListing(listing)}
+                            className="h-8 w-8 text-destructive"
+                          >
+                            <Trash className="w-4 h-4" />
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {/* TAB 2: BOOKING REQUESTS & APPROVAL WORKFLOW */}
+        {activeTab === "requests" && (
+          <section className="space-y-4">
+            <h2 className="text-xl font-bold font-display text-foreground">
+              Booking Requests &amp; Active Handovers
+            </h2>
+            <div className="space-y-3">
+              {bookings.map((b) => (
+                <div
+                  key={b.id}
+                  className="bg-card rounded-xl border border-border p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-xs font-bold text-primary">
+                        {b.bookingCode || b.id}
+                      </span>
+                      <Badge variant="outline">{b.status}</Badge>
+                    </div>
+                    <h3 className="font-display font-bold text-base text-foreground">
+                      {b.listing?.title || "Equipment Booking"}
+                    </h3>
+                    <p className="text-xs text-muted-foreground">
+                      Renter: {b.renter?.name || "Sneha Gupta (KYC Verified)"} •{" "}
+                      {formatDateShort(b.startDate)} – {formatDateShort(b.endDate)}
+                    </p>
                   </div>
-                </td>
-                <td className="p-4">{formatCurrency(listing.pricePerDay)}</td>
-                <td className="p-4">
-                  {listing.isAvailable ? (
-                    <span className="px-2 py-1 bg-success/10 text-success text-xs rounded-full">Available</span>
-                  ) : (
-                    <span className="px-2 py-1 bg-secondary text-secondary-foreground text-xs rounded-full">Unavailable</span>
-                  )}
-                </td>
-                <td className="p-4">{listing.totalBookings}</td>
-                <td className="p-4">
-                  <div className="flex justify-end gap-2">
-                    <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground"><Eye className="w-4 h-4" /></Button>
-                    <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground"><Edit className="w-4 h-4" /></Button>
-                    <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive"><Trash className="w-4 h-4" /></Button>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono font-bold text-sm mr-2 tabular-nums">
+                      {formatCurrency(b.totalAmount)}
+                    </span>
+                    <Button
+                      size="sm"
+                      onClick={async () => {
+                        await updateBookingStatus(b.id, "APPROVE");
+                        toast({
+                          title: "Booking Approved",
+                          description: "Renter notified for equipment pickup.",
+                          variant: "success",
+                        });
+                      }}
+                      className="gap-1"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      Approve
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={async () => {
+                        await updateBookingStatus(b.id, "COMPLETE");
+                        toast({
+                          title: "Rental Completed & Deposit Settled",
+                          description: "Owner payout queued for settlement.",
+                          variant: "success",
+                        });
+                      }}
+                    >
+                      Mark Returned
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      onClick={async () => {
+                        await updateBookingStatus(b.id, "REJECT");
+                        toast({
+                          title: "Request Declined",
+                          description: "Escrow hold refunded to renter.",
+                          variant: "info",
+                        });
+                      }}
+                    >
+                      Reject
+                    </Button>
                   </div>
-                </td>
-              </tr>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* TAB 3: EARNINGS & PAYOUT LEDGER */}
+        {activeTab === "payouts" && (
+          <section className="bg-card rounded-2xl border border-border overflow-hidden">
+            <div className="p-5 border-b border-border flex items-center justify-between">
+              <div>
+                <h2 className="text-lg font-bold font-display text-foreground">
+                  Owner Payout &amp; Settlement Ledger
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  Automatic UPI / IMPS settlements triggered after equipment return
+                </p>
+              </div>
+              <Badge variant="success" className="gap-1">
+                <Wallet className="w-3.5 h-3.5" /> Auto-Payout Active
+              </Badge>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-muted/60 text-muted-foreground font-mono uppercase">
+                  <tr>
+                    <th className="p-4">Payout ID</th>
+                    <th className="p-4">Gross Rental</th>
+                    <th className="p-4">Platform Fee (5%)</th>
+                    <th className="p-4">Net Owner Payout</th>
+                    <th className="p-4">Reference</th>
+                    <th className="p-4">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {payouts.map((p) => (
+                    <tr key={p.id}>
+                      <td className="p-4 font-mono font-bold text-primary">
+                        {p.id}
+                      </td>
+                      <td className="p-4 font-mono tabular-nums">
+                        {formatCurrency(p.grossAmount ?? ((p.amount || 0) + (p.commissionFee || 0)))}
+                      </td>
+                      <td className="p-4 font-mono text-muted-foreground tabular-nums">
+                        −{formatCurrency(p.platformFee ?? p.commissionFee ?? 0)}
+                      </td>
+                      <td className="p-4 font-mono font-bold text-success tabular-nums">
+                        {formatCurrency(p.netAmount ?? p.netPayout ?? 0)}
+                      </td>
+                      <td className="p-4 font-mono">{p.referenceId || p.payoutRef || "UTR-PENDING"}</td>
+                      <td className="p-4">
+                        <Badge
+                          variant={p.status === "PAID" ? "success" : "warning"}
+                        >
+                          {p.status}
+                        </Badge>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {/* TAB 4: CUSTOMER DIRECTORY */}
+        {activeTab === "customers" && (
+          <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {[
+              {
+                name: "Sneha Gupta",
+                email: "sneha@example.com",
+                phone: "+91 98765 43212",
+                city: "Patiala",
+                rentals: 4,
+                kyc: "VERIFIED",
+              },
+              {
+                name: "Vikram Malhotra",
+                email: "vikram@example.com",
+                phone: "+91 98765 43214",
+                city: "Chandigarh",
+                rentals: 3,
+                kyc: "VERIFIED",
+              },
+            ].map((cust) => (
+              <div
+                key={cust.email}
+                className="bg-card rounded-xl border border-border p-5 flex items-center justify-between"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <Users className="w-4 h-4 text-primary" />
+                    <h3 className="font-bold text-sm text-foreground">
+                      {cust.name}
+                    </h3>
+                    <Badge variant="success" className="text-[10px]">
+                      {cust.kyc}
+                    </Badge>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {cust.email} • {cust.phone}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {cust.city} • {cust.rentals} completed rentals with zero damage
+                  </p>
+                </div>
+                <Link href="/messages">
+                  <Button size="sm" variant="outline">
+                    Message
+                  </Button>
+                </Link>
+              </div>
             ))}
-          </tbody>
-        </table>
+          </section>
+        )}
       </div>
+
+      {/* Block Availability Dates Modal */}
+      <Modal
+        open={!!blockModalListing}
+        onClose={() => setBlockModalListing(null)}
+        title={`Manage Availability • ${blockModalListing?.title}`}
+        description="Block dates when you are using this equipment personally or servicing it."
+      >
+        <form onSubmit={handleBlockDates} className="space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs font-semibold block mb-1">
+                Start Date
+              </label>
+              <Input
+                type="date"
+                required
+                value={blockStart}
+                onChange={(e) => setBlockStart(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="text-xs font-semibold block mb-1">
+                End Date
+              </label>
+              <Input
+                type="date"
+                required
+                value={blockEnd}
+                onChange={(e) => setBlockEnd(e.target.value)}
+              />
+            </div>
+          </div>
+          <div>
+            <label className="text-xs font-semibold block mb-1">Reason</label>
+            <Input
+              value={blockReason}
+              onChange={(e) => setBlockReason(e.target.value)}
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setBlockModalListing(null)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit">Block Dates</Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }
