@@ -178,6 +178,10 @@ export async function POST(request: NextRequest) {
 
     const body = await request.json();
     const { action, targetId, payload } = body;
+    const effectiveStatus = body.status ?? payload?.status;
+    const effectiveRole = body.role ?? payload?.role;
+    const effectiveAdminNotes =
+      body.resolution ?? body.adminNotes ?? payload?.adminNotes;
 
     let logDetails = "";
 
@@ -198,28 +202,29 @@ export async function POST(request: NextRequest) {
     } else if (action === "CHANGE_USER_ROLE") {
       await prisma.user.update({
         where: { id: targetId },
-        data: { role: payload.role },
+        data: { role: effectiveRole },
       });
-      logDetails = `Updated user ${targetId} role to ${payload.role}`;
+      logDetails = `Updated user ${targetId} role to ${effectiveRole}`;
     } else if (action === "MODERATE_LISTING") {
       await prisma.listing.update({
         where: { id: targetId },
         data: {
-          status: payload.status,
-          isAvailable: payload.status === "ACTIVE",
+          status: effectiveStatus,
+          isAvailable: effectiveStatus === "ACTIVE",
         },
       });
-      logDetails = `Moderated listing ${targetId} -> ${payload.status}`;
+      logDetails = `Moderated listing ${targetId} -> ${effectiveStatus}`;
     } else if (action === "RESOLVE_REPORT") {
       await prisma.report.update({
         where: { id: targetId },
         data: {
-          status: payload.status || "RESOLVED",
-          adminNotes: payload.adminNotes || "Reviewed and resolved by moderation team.",
+          status: effectiveStatus || "RESOLVED",
+          adminNotes:
+            effectiveAdminNotes || "Reviewed and resolved by moderation team.",
           resolvedAt: new Date(),
         },
       });
-      logDetails = `Resolved report ${targetId} (${payload.status || "RESOLVED"})`;
+      logDetails = `Resolved report ${targetId} (${effectiveStatus || "RESOLVED"})`;
     } else if (action === "RESOLVE_DISPUTE") {
       const dispute = await prisma.dispute.update({
         where: { id: targetId },
@@ -292,4 +297,6 @@ export async function POST(request: NextRequest) {
     );
   }
 }
+
+export { POST as PATCH };
 

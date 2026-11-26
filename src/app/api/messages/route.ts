@@ -74,7 +74,11 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const session = await getSessionFromCookies();
-    const body = await request.json();
+    const rawBody = await request.json();
+    const body = {
+      ...rawBody,
+      content: rawBody.content ?? rawBody.body ?? "",
+    };
 
     const parsed = sendMessageSchema.safeParse(body);
     if (!parsed.success) {

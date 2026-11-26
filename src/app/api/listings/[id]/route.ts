@@ -157,8 +157,9 @@ export async function PATCH(
     }
 
     // Handle adding a custom availability block (maintenance / personal use)
-    if (body.addBlock) {
-      const { startDate, endDate, reason } = body.addBlock;
+    const blockPayload = body.addBlock || body.blockDates;
+    if (blockPayload) {
+      const { startDate, endDate, reason } = blockPayload;
       const block = await prisma.availabilityBlock.create({
         data: {
           listingId: id,
@@ -183,6 +184,8 @@ export async function PATCH(
       return NextResponse.json({ success: true });
     }
 
+    const nextDeposit = body.securityDeposit ?? body.deposit;
+
     const updated = await prisma.listing.update({
       where: { id },
       data: {
@@ -199,8 +202,8 @@ export async function PATCH(
         ...(body.pricePerDay !== undefined
           ? { pricePerDay: Number(body.pricePerDay) }
           : {}),
-        ...(body.securityDeposit !== undefined
-          ? { securityDeposit: Number(body.securityDeposit) }
+        ...(nextDeposit !== undefined
+          ? { securityDeposit: Number(nextDeposit) }
           : {}),
         ...(body.location ? { location: String(body.location).trim() } : {}),
         ...(body.city ? { city: String(body.city).trim() } : {}),

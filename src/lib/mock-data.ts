@@ -513,8 +513,8 @@ export const mockListings: Listing[] = [
     location: "Sector 8, Chandigarh",
     city: "Chandigarh",
     images: [
-      "https://images.unsplash.com/photo-1558618666-fcd25c85f82e?w=1000&auto=format&fit=crop&q=80",
       "https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=1000&auto=format&fit=crop&q=80",
+      "https://images.unsplash.com/photo-1504148455328-c376907d081c?w=1000&auto=format&fit=crop&q=80",
     ],
     rentalRules: [
       "Never run pump dry without continuous water supply connected.",

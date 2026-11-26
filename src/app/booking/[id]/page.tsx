@@ -128,6 +128,19 @@ function BookingPageContent() {
         if (orderRes.ok) {
           const oData = await orderRes.json();
           if (oData?.orderId) orderId = oData.orderId;
+          if (oData?.sandboxPayload) {
+            paymentId = oData.sandboxPayload.razorpay_payment_id || paymentId;
+            await fetch("/api/payments/razorpay/verify", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              credentials: "include",
+              body: JSON.stringify({
+                bookingId: bData.booking.id,
+                ...oData.sandboxPayload,
+                method: `${paymentMethod} / Razorpay Escrow`,
+              }),
+            }).catch(() => {});
+          }
         }
       }
     } catch {

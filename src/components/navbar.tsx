@@ -118,7 +118,7 @@ export function Navbar() {
           </Link>
 
           {/* Desktop Center Navigation */}
-          <nav className="hidden md:flex items-center gap-1 bg-card/80 p-1 rounded-xl border border-border/80">
+          <nav className="hidden lg:flex items-center gap-1 bg-card/80 p-1 rounded-xl border border-border/80">
             {navLinks.map((item) => {
               const Icon = item.icon;
               const active = isActive(item.href);
@@ -140,7 +140,7 @@ export function Navbar() {
           </nav>
 
           {/* Desktop Right Utilities */}
-          <div className="hidden md:flex items-center gap-2">
+          <div className="hidden lg:flex items-center gap-2">
             {/* Wishlist Link */}
             <Link
               href="/wishlist"
@@ -402,7 +402,7 @@ export function Navbar() {
           </div>
 
           {/* Mobile Menu Trigger */}
-          <div className="flex md:hidden items-center gap-2">
+          <div className="flex lg:hidden items-center gap-2">
             <Link
               href="/wishlist"
               aria-label="Wishlist"
@@ -427,7 +427,7 @@ export function Navbar() {
 
         {/* Mobile Drawer */}
         {mobileMenuOpen && (
-          <div className="md:hidden py-4 border-t border-border space-y-2 animate-in fade-in slide-in-from-top-2">
+          <div className="lg:hidden py-4 border-t border-border space-y-2 animate-in fade-in slide-in-from-top-2">
             <div className="grid grid-cols-1 gap-1">
               {navLinks.map((item) => {
                 const Icon = item.icon;

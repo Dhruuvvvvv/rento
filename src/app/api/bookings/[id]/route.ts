@@ -143,7 +143,7 @@ export async function PATCH(
         return { booking: res, refund: refundRecord };
       }
 
-      if (action === "START_RENTAL") {
+      if (action === "START_RENTAL" || action === "START_ACTIVE") {
         const res = await tx.booking.update({
           where: { id: booking.id },
           data: {
@@ -166,7 +166,7 @@ export async function PATCH(
         return { booking: res, refund: null };
       }
 
-      if (action === "COMPLETE_RENTAL") {
+      if (action === "COMPLETE_RENTAL" || action === "COMPLETE") {
         const deduction = Number(body.depositDeduction || 0);
         const refundedDeposit = Math.max(0, booking.depositAmount - deduction);
         const depositStatus =
