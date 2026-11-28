@@ -21,6 +21,9 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { StatusBadge } from "@/components/status-badge";
+import { PageTransition } from "@/components/animations/PageTransition";
+import { EmptyState3D } from "@/components/3d/EmptyState3D";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { useAuth } from "@/contexts/auth-context";
@@ -164,7 +167,7 @@ export default function OwnerDashboard() {
 
         {/* KPI Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-          <Card>
+          <Card className="hover-lift">
             <CardHeader className="flex flex-row items-center justify-between pb-2">
               <CardTitle className="text-xs font-mono uppercase tracking-wider text-muted-foreground">
                 Active Listings
@@ -181,7 +184,7 @@ export default function OwnerDashboard() {
             </CardContent>
           </Card>
 
-          <Card>
+          <Card className="hover-lift">
             <CardHeader className="flex flex-row items-center justify-between pb-2">
               <CardTitle className="text-xs font-mono uppercase tracking-wider text-muted-foreground">
                 Total Rentals
@@ -198,7 +201,7 @@ export default function OwnerDashboard() {
             </CardContent>
           </Card>
 
-          <Card>
+          <Card className="hover-lift">
             <CardHeader className="flex flex-row items-center justify-between pb-2">
               <CardTitle className="text-xs font-mono uppercase tracking-wider text-muted-foreground">
                 Total Earnings
@@ -215,7 +218,7 @@ export default function OwnerDashboard() {
             </CardContent>
           </Card>
 
-          <Card>
+          <Card className="hover-lift">
             <CardHeader className="flex flex-row items-center justify-between pb-2">
               <CardTitle className="text-xs font-mono uppercase tracking-wider text-muted-foreground">
                 Avg Rating
@@ -258,10 +261,28 @@ export default function OwnerDashboard() {
 
         {/* TAB 1: MY LISTINGS */}
         {activeTab === "listings" && (
-          <section className="space-y-4">
+          <PageTransition transitionKey="owner-listings" className="space-y-4">
             <h2 className="text-xl font-bold font-display text-foreground">
               My Listings
             </h2>
+            {listings.length === 0 ? (
+              <div className="bg-card rounded-2xl border border-border p-10 text-center">
+                <EmptyState3D
+                  categoryKey="tools"
+                  FallbackIcon={Package}
+                  label="No equipment listed yet"
+                />
+                <p className="font-bold text-foreground mb-1">
+                  Your equipment inventory is empty
+                </p>
+                <p className="text-xs text-muted-foreground mb-5">
+                  List cameras, power tools, or event gear to earn monthly rental income.
+                </p>
+                <Link href="/owner/listings/new">
+                  <Button>+ List First Item</Button>
+                </Link>
+              </div>
+            ) : (
             <div className="overflow-x-auto bg-card rounded-2xl border border-border shadow-xs">
               <table className="w-full text-left text-sm">
                 <thead className="bg-muted/60 text-muted-foreground font-mono text-xs uppercase">
@@ -370,12 +391,13 @@ export default function OwnerDashboard() {
                 </tbody>
               </table>
             </div>
-          </section>
+            )}
+          </PageTransition>
         )}
 
         {/* TAB 2: BOOKING REQUESTS & APPROVAL WORKFLOW */}
         {activeTab === "requests" && (
-          <section className="space-y-4">
+          <PageTransition transitionKey="owner-requests" className="space-y-4">
             <h2 className="text-xl font-bold font-display text-foreground">
               Booking Requests &amp; Active Handovers
             </h2>
@@ -383,14 +405,14 @@ export default function OwnerDashboard() {
               {bookings.map((b) => (
                 <div
                   key={b.id}
-                  className="bg-card rounded-xl border border-border p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                  className="bg-card rounded-xl border border-border p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover-lift"
                 >
                   <div className="space-y-1">
                     <div className="flex items-center gap-2">
                       <span className="font-mono text-xs font-bold text-primary">
                         {b.bookingCode || b.id}
                       </span>
-                      <Badge variant="outline">{b.status}</Badge>
+                      <StatusBadge status={b.status} />
                     </div>
                     <h3 className="font-display font-bold text-base text-foreground">
                       {b.listing?.title || "Equipment Booking"}
@@ -452,12 +474,15 @@ export default function OwnerDashboard() {
                 </div>
               ))}
             </div>
-          </section>
+          </PageTransition>
         )}
 
         {/* TAB 3: EARNINGS & PAYOUT LEDGER */}
         {activeTab === "payouts" && (
-          <section className="bg-card rounded-2xl border border-border overflow-hidden">
+          <PageTransition
+            transitionKey="owner-payouts"
+            className="bg-card rounded-2xl border border-border overflow-hidden"
+          >
             <div className="p-5 border-b border-border flex items-center justify-between">
               <div>
                 <h2 className="text-lg font-bold font-display text-foreground">
@@ -511,12 +536,15 @@ export default function OwnerDashboard() {
                 </tbody>
               </table>
             </div>
-          </section>
+          </PageTransition>
         )}
 
         {/* TAB 4: CUSTOMER DIRECTORY */}
         {activeTab === "customers" && (
-          <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <PageTransition
+            transitionKey="owner-customers"
+            className="grid grid-cols-1 md:grid-cols-2 gap-4"
+          >
             {[
               {
                 name: "Sneha Gupta",
@@ -563,7 +591,7 @@ export default function OwnerDashboard() {
                 </Link>
               </div>
             ))}
-          </section>
+          </PageTransition>
         )}
       </div>
 

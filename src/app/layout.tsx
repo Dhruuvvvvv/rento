@@ -7,6 +7,7 @@ import {
 import "./globals.css";
 import { Navbar } from "@/components/navbar";
 import { Footer } from "@/components/footer";
+import { StudioLoadingScreen } from "@/components/3d/StudioLoadingScreen";
 import { AuthProvider } from "@/contexts/auth-context";
 import { BookingProvider } from "@/contexts/booking-context";
 import { ToastProvider } from "@/components/ui/toast";
@@ -46,6 +47,7 @@ export default function RootLayout({
       className={`${bricolage.variable} ${publicSans.variable} ${jetbrainsMono.variable}`}
     >
       <body className="font-sans antialiased min-h-screen flex flex-col bg-background text-foreground">
+        <StudioLoadingScreen />
         <ToastProvider>
           <AuthProvider>
             <BookingProvider>

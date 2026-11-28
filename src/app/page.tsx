@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import {
   Camera,
@@ -28,14 +29,31 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ListingCard } from "@/components/listing-card";
+import { ScrollReveal } from "@/components/animations/ScrollReveal";
+import { MagneticHover } from "@/components/animations/MagneticHover";
+import { CardTilt } from "@/components/animations/CardTilt";
+import { HeroCameraStaticFallback } from "@/components/3d/HeroCameraShowcase";
+import { CategoryIllustration3D } from "@/components/3d/CategoryIllustration3D";
 import { mockListings, mockUsers, categories } from "@/lib/mock-data";
 import { formatCurrency } from "@/lib/utils";
 import type { Listing } from "@/lib/types";
+
+const HeroCameraShowcase = dynamic(
+  () =>
+    import("@/components/3d/HeroCameraShowcase").then(
+      (m) => m.HeroCameraShowcase
+    ),
+  {
+    ssr: false,
+    loading: () => <HeroCameraStaticFallback />,
+  }
+);
 
 const CATEGORY_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   cameras: Camera,
   electronics: Laptop,
   tools: Wrench,
+  camping: Tent,
   "camping-gear": Tent,
   "event-equipment": Music,
   "sports-fitness": Bike,
@@ -170,13 +188,6 @@ export default function HomePage() {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
             {/* Left Column: Editorial Headline & Search Ledger */}
             <div className="lg:col-span-7 space-y-6">
-              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-card border border-border shadow-2xs">
-                <span className="w-2 h-2 rounded-full bg-success" />
-                <span className="text-xs font-mono uppercase tracking-wider text-foreground font-semibold">
-                  Escrow-Protected Peer Equipment Exchange
-                </span>
-              </div>
-
               <h1 className="text-4xl sm:text-5xl lg:text-[3.5rem] font-extrabold font-display text-foreground tracking-tight leading-[1.06]">
                 Access studio-grade gear{" "}
                 <span className="text-primary underline decoration-secondary/60 decoration-2 underline-offset-8">
@@ -271,10 +282,12 @@ export default function HomePage() {
                     )}
                   </div>
 
-                  <Button type="submit" size="default" className="sm:w-auto w-full gap-2 px-6">
-                    Search Inventory
-                    <ArrowRight className="w-4 h-4" />
-                  </Button>
+                  <MagneticHover className="sm:w-auto w-full">
+                    <Button type="submit" size="default" className="sm:w-auto w-full gap-2 px-6">
+                      Search Inventory
+                      <ArrowRight className="w-4 h-4" />
+                    </Button>
+                  </MagneticHover>
                 </div>
               </form>
 
@@ -311,36 +324,15 @@ export default function HomePage() {
             <div className="lg:col-span-5">
               <div className="relative bg-card rounded-2xl border border-border p-4 shadow-xl">
                 <div className="flex items-center justify-between mb-3 pb-2.5 border-b border-border">
-                  <div className="flex items-center gap-2">
-                    <span className="px-2 py-0.5 rounded bg-primary text-primary-foreground font-mono text-[10px] uppercase tracking-wider font-semibold">
-                      Featured Kit #01
-                    </span>
-                    <span className="text-xs text-muted-foreground font-mono">
-                      PATIALA • 1.2 KM
-                    </span>
-                  </div>
+                  <span className="text-xs text-muted-foreground font-mono uppercase tracking-wider">
+                    Featured Gear • Patiala (1.2 km)
+                  </span>
                   <span className="inline-flex items-center gap-1 text-xs font-semibold text-success">
                     <ShieldCheck className="w-4 h-4" /> Insured Escrow
                   </span>
                 </div>
 
-                <Link href="/listing/listing-1" className="block group">
-                  <div className="relative aspect-[16/11] rounded-xl overflow-hidden bg-muted mb-4 border border-border/60">
-                    <img
-                      src="https://images.unsplash.com/photo-1516035069371-29a1b244cc32?w=900"
-                      alt="Sony Alpha A7 III Full Frame Camera Kit"
-                      className="w-full h-full object-cover hover-zoom-img"
-                    />
-                    <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between bg-foreground/85 backdrop-blur-md text-white px-3.5 py-2 rounded-lg text-xs">
-                      <span className="font-medium truncate">
-                        Sony Alpha A7 III + 28-70mm OSS Lens
-                      </span>
-                      <span className="font-mono font-bold text-[#2DD4BF] shrink-0 ml-2 tabular-nums">
-                        ₹1,500/day
-                      </span>
-                    </div>
-                  </div>
-                </Link>
+                <HeroCameraShowcase />
 
                 {/* Specimen Technical Breakdown */}
                 <div className="grid grid-cols-3 gap-2 bg-muted/60 p-3 rounded-xl border border-border/70 text-xs mb-3">
@@ -410,30 +402,39 @@ export default function HomePage() {
           </Link>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+        <ScrollReveal
+          staggerSelector=".dept-card-item"
+          className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3"
+        >
           {categories.map((cat) => {
             const Icon = CATEGORY_ICONS[cat.slug] || Camera;
             return (
               <Link
                 key={cat.slug}
                 href={`/browse?category=${encodeURIComponent(cat.name)}`}
-                className="group bg-card rounded-xl border border-border p-4 flex flex-col justify-between hover-lift"
+                className="dept-card-item block group h-full"
               >
-                <div className="w-10 h-10 rounded-lg bg-muted group-hover:bg-primary group-hover:text-primary-foreground text-primary flex items-center justify-center transition-colors mb-3">
-                  <Icon className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="font-display font-bold text-sm text-foreground group-hover:text-primary transition-colors">
-                    {cat.name}
-                  </h3>
-                  <p className="text-[11px] font-mono text-muted-foreground mt-0.5 tabular-nums">
-                    {cat.count} listings
-                  </p>
-                </div>
+                <CardTilt maxTilt={4.5} liftPx={3} className="h-full">
+                  <div className="tilt-elevate bg-card rounded-xl border border-border p-3.5 flex flex-col justify-between h-full transition-[border-color,box-shadow] duration-250">
+                    <CategoryIllustration3D
+                      slug={cat.slug}
+                      name={cat.name}
+                      FallbackIcon={Icon}
+                    />
+                    <div>
+                      <h3 className="font-display font-bold text-sm text-foreground group-hover:text-primary transition-colors leading-tight">
+                        {cat.name}
+                      </h3>
+                      <p className="text-[11px] font-mono text-muted-foreground mt-0.5 tabular-nums">
+                        {cat.count} listings
+                      </p>
+                    </div>
+                  </div>
+                </CardTilt>
               </Link>
             );
           })}
-        </div>
+        </ScrollReveal>
       </section>
 
       {/* 3. POPULAR RENTALS NEAR THE USER (WITH LIVE CITY TABS) */}
@@ -649,8 +650,11 @@ export default function HomePage() {
             </h2>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-            <div className="bg-[#1A2120] border border-[#27312F] rounded-xl p-6 space-y-4">
+          <ScrollReveal
+            staggerSelector=".escrow-step-card"
+            className="grid grid-cols-1 md:grid-cols-3 gap-8"
+          >
+            <div className="escrow-step-card bg-[#1A2120] border border-[#27312F] hover:border-[#2DD4BF]/40 transition-colors rounded-xl p-6 space-y-4">
               <div className="flex items-center justify-between">
                 <span className="font-mono text-xs text-[#2DD4BF] px-2.5 py-1 rounded bg-[#0B4F4A]/50 border border-[#2DD4BF]/30">
                   STAGE 01
@@ -666,7 +670,7 @@ export default function HomePage() {
               </p>
             </div>
 
-            <div className="bg-[#1A2120] border border-[#27312F] rounded-xl p-6 space-y-4">
+            <div className="escrow-step-card bg-[#1A2120] border border-[#27312F] hover:border-[#2DD4BF]/40 transition-colors rounded-xl p-6 space-y-4">
               <div className="flex items-center justify-between">
                 <span className="font-mono text-xs text-[#2DD4BF] px-2.5 py-1 rounded bg-[#0B4F4A]/50 border border-[#2DD4BF]/30">
                   STAGE 02
@@ -682,7 +686,7 @@ export default function HomePage() {
               </p>
             </div>
 
-            <div className="bg-[#1A2120] border border-[#27312F] rounded-xl p-6 space-y-4">
+            <div className="escrow-step-card bg-[#1A2120] border border-[#27312F] hover:border-[#2DD4BF]/40 transition-colors rounded-xl p-6 space-y-4">
               <div className="flex items-center justify-between">
                 <span className="font-mono text-xs text-[#2DD4BF] px-2.5 py-1 rounded bg-[#0B4F4A]/50 border border-[#2DD4BF]/30">
                   STAGE 03
@@ -697,7 +701,7 @@ export default function HomePage() {
                 released back to your bank/UPI and the owner receives their net payout.
               </p>
             </div>
-          </div>
+          </ScrollReveal>
         </div>
       </section>
 

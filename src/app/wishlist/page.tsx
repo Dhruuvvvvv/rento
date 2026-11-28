@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { getWishlist } from "@/lib/wishlist";
 import { mockListings } from "@/lib/mock-data";
 import { ListingCard } from "@/components/listing-card";
+import { EmptyState3D } from "@/components/3d/EmptyState3D";
 import { Heart, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -64,9 +65,11 @@ export default function WishlistPage() {
 
         {wishlistedItems.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-20 text-center bg-card rounded-2xl border border-border">
-            <div className="w-14 h-14 rounded-full bg-muted flex items-center justify-center mb-4">
-              <Heart className="w-7 h-7 text-muted-foreground" />
-            </div>
+            <EmptyState3D
+              categoryKey="cameras"
+              FallbackIcon={Heart}
+              label="Empty wishlist 3D camera illustration"
+            />
             <h2 className="text-xl font-bold font-display mb-1">
               Your wishlist is empty
             </h2>

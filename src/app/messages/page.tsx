@@ -5,6 +5,7 @@ import { useAuth } from "@/contexts/auth-context";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { PageTransition } from "@/components/animations/PageTransition";
 import { mockMessages } from "@/lib/mock-data";
 import { formatDate } from "@/lib/utils";
 import type { MessageItem } from "@/lib/types";
@@ -127,7 +128,10 @@ export default function MessagesPage() {
           </div>
 
           {/* Active Conversation Pane */}
-          <div className="md:col-span-8 flex flex-col justify-between">
+          <PageTransition
+            transitionKey={activePartner}
+            className="md:col-span-8 flex flex-col justify-between"
+          >
             <div className="p-4 border-b border-border flex items-center justify-between bg-card">
               <div>
                 <div className="flex items-center gap-2">
@@ -193,7 +197,7 @@ export default function MessagesPage() {
                 Send
               </Button>
             </form>
-          </div>
+          </PageTransition>
         </div>
       </div>
     </div>

@@ -2,12 +2,14 @@
 
 import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useParams, useRouter } from "next/navigation";
 import {
   getListingById,
   getReviewsByListing,
   mockListings,
 } from "@/lib/mock-data";
+import { resolveListingModel } from "@/lib/model-registry";
 import { computeBookingFinancials, hasDateConflict } from "@/lib/pricing";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { useAuth } from "@/contexts/auth-context";
@@ -36,6 +38,16 @@ import {
   Clock,
   Info,
 } from "lucide-react";
+
+const ProductViewer = dynamic(
+  () => import("@/components/3d/ProductViewer").then((m) => m.ProductViewer),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="aspect-[16/10] w-full rounded-2xl bg-muted border border-border animate-pulse" />
+    ),
+  }
+);
 
 export default function ListingPage() {
   const params = useParams();
@@ -110,6 +122,11 @@ export default function ListingPage() {
     }
     return days;
   }, [listing?.blockedDates]);
+
+  const modelConfig = useMemo(() => {
+    if (!listing) return null;
+    return resolveListingModel(listing);
+  }, [listing?.id, listing?.title, listing?.category]);
 
   if (!listing) {
     return (
@@ -275,7 +292,7 @@ export default function ListingPage() {
               {listing.category}
             </Link>
             <span>/</span>
-            <span className="text-foreground font-medium truncate max-w-[200px]">
+            <span className="text-foreground font-medium truncate max-w-[110px] sm:max-w-[220px]">
               {listing.title}
             </span>
           </div>
@@ -297,58 +314,26 @@ export default function ListingPage() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10">
           {/* LEFT 7 COLUMNS: Gallery, Specs, Calendar, Owner, Reviews */}
           <div className="lg:col-span-7 space-y-8">
-            {/* Gallery */}
-            <div className="space-y-3">
-              <div className="relative aspect-[16/10] w-full overflow-hidden rounded-2xl bg-muted border border-border group">
-                <img
-                  src={activeImage || listing.images[0]}
-                  alt={listing.title}
-                  className="w-full h-full object-cover transition-opacity duration-200"
-                />
-                <button
-                  type="button"
-                  onClick={() => setLightboxOpen(true)}
-                  className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-foreground/80 backdrop-blur-md text-white text-xs font-semibold hover:bg-foreground transition-colors cursor-pointer"
-                >
-                  <Maximize2 className="w-3.5 h-3.5" />
-                  Inspect Full Resolution
-                </button>
-              </div>
-
-              {listing.images.length > 1 && (
-                <div className="flex gap-3 overflow-x-auto pb-1">
-                  {listing.images.map((img, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => setActiveImage(img)}
-                      className={`relative w-24 h-18 rounded-xl overflow-hidden border-2 shrink-0 transition-all cursor-pointer ${
-                        activeImage === img
-                          ? "border-primary ring-2 ring-primary/20"
-                          : "border-border opacity-70 hover:opacity-100"
-                      }`}
-                    >
-                      <img
-                        src={img}
-                        alt={`${listing.title} view ${idx + 1}`}
-                        className="w-full h-full object-cover"
-                      />
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+            {/* Interactive 3D Equipment Studio Viewer + Photo Gallery Fallback */}
+            <ProductViewer
+              title={listing.title}
+              images={listing.images}
+              activeImage={activeImage || listing.images[0]}
+              onSelectImage={(img) => setActiveImage(img)}
+              onOpenLightbox={() => setLightboxOpen(true)}
+              modelConfig={modelConfig}
+            />
 
             {/* Title & Primary Metadata */}
             <div className="bg-card rounded-2xl border border-border p-6 space-y-4">
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge variant="default">{listing.category}</Badge>
-                <Badge variant="secondary" className="font-mono uppercase">
-                  {(listing.condition || "EXCELLENT").replace("_", " ")}
-                </Badge>
-                <Badge variant="success">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-mono uppercase tracking-wider text-muted-foreground">
+                <span className="text-primary font-semibold">{listing.category}</span>
+                <span>•</span>
+                <span>{(listing.condition || "EXCELLENT").replace("_", " ")}</span>
+                <span>•</span>
+                <span className="text-success font-semibold">
                   {listing.cancellationPolicy || "FLEXIBLE"} CANCELLATION
-                </Badge>
+                </span>
               </div>
 
               <h1 className="text-2xl sm:text-3xl font-extrabold font-display text-foreground leading-tight">

@@ -6,6 +6,8 @@ import { useBookings } from "@/contexts/booking-context";
 import { useToast } from "@/components/ui/toast";
 import { formatCurrency, formatDateShort, formatDate } from "@/lib/utils";
 import { StatusBadge } from "@/components/status-badge";
+import { PageTransition } from "@/components/animations/PageTransition";
+import { EmptyState3D } from "@/components/3d/EmptyState3D";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Modal } from "@/components/ui/modal";
@@ -124,7 +126,7 @@ export default function MyRentals() {
         </div>
 
         {activeTab === "bookings" ? (
-          <>
+          <PageTransition transitionKey="rentals-bookings" className="space-y-8">
             {/* Upcoming & Active Rentals */}
             <section className="space-y-4">
               <div className="flex items-center justify-between">
@@ -141,7 +143,11 @@ export default function MyRentals() {
 
               {upcoming.length === 0 ? (
                 <div className="bg-card rounded-2xl border border-border p-10 text-center text-muted-foreground flex flex-col items-center">
-                  <Calendar className="w-10 h-10 mb-3 text-primary/60" />
+                  <EmptyState3D
+                    categoryKey="cameras"
+                    FallbackIcon={Calendar}
+                    label="No upcoming equipment rentals"
+                  />
                   <p className="font-semibold text-foreground mb-1">No upcoming rentals</p>
                   <p className="text-xs mb-5">
                     Explore verified cameras, tools, and outdoor gear near you.
@@ -155,7 +161,7 @@ export default function MyRentals() {
                   {upcoming.map((booking) => (
                     <div
                       key={booking.id}
-                      className="bg-card border border-border rounded-xl p-5 flex flex-col sm:flex-row sm:items-center gap-5 shadow-2xs"
+                      className="bg-card border border-border rounded-xl p-5 flex flex-col sm:flex-row sm:items-center gap-5 shadow-2xs hover-lift"
                     >
                       <img
                         src={
@@ -231,6 +237,11 @@ export default function MyRentals() {
               </h2>
               {past.length === 0 ? (
                 <div className="bg-card rounded-xl border border-border p-8 text-center text-muted-foreground text-sm">
+                  <EmptyState3D
+                    categoryKey="electronics"
+                    FallbackIcon={Receipt}
+                    label="No completed rentals yet"
+                  />
                   No past rentals yet.
                 </div>
               ) : (
@@ -238,7 +249,7 @@ export default function MyRentals() {
                   {past.map((booking) => (
                     <div
                       key={booking.id}
-                      className="bg-card border border-border rounded-xl p-4 flex flex-col sm:flex-row sm:items-center gap-4"
+                      className="bg-card border border-border rounded-xl p-4 flex flex-col sm:flex-row sm:items-center gap-4 hover-lift"
                     >
                       <img
                         src={
@@ -290,10 +301,13 @@ export default function MyRentals() {
                 </div>
               )}
             </section>
-          </>
+          </PageTransition>
         ) : (
           /* Payments & Escrow Refund Ledger */
-          <section className="bg-card rounded-2xl border border-border overflow-hidden">
+          <PageTransition
+            transitionKey="rentals-payments"
+            className="bg-card rounded-2xl border border-border overflow-hidden"
+          >
             <div className="px-6 py-4 border-b border-border bg-muted/40 flex items-center justify-between">
               <div>
                 <h2 className="text-base font-bold font-display text-foreground">
@@ -355,7 +369,7 @@ export default function MyRentals() {
                 </tbody>
               </table>
             </div>
-          </section>
+          </PageTransition>
         )}
       </div>
 

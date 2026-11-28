@@ -22,6 +22,9 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { ListingCard } from "@/components/listing-card";
+import { CardTilt } from "@/components/animations/CardTilt";
+import { PageTransition } from "@/components/animations/PageTransition";
+import { EmptyState3D } from "@/components/3d/EmptyState3D";
 import { ListingCardSkeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
 import { mockListings, categories } from "@/lib/mock-data";
@@ -553,9 +556,11 @@ function BrowsePageContent() {
           </div>
         ) : filteredListings.length === 0 ? (
           <div className="text-center py-16 px-4 bg-card rounded-2xl border border-border space-y-4">
-            <div className="w-12 h-12 rounded-full bg-muted flex items-center justify-center mx-auto">
-              <Search className="w-6 h-6 text-muted-foreground" />
-            </div>
+            <EmptyState3D
+              categoryKey="cameras"
+              FallbackIcon={Search}
+              label="No matching equipment 3D illustration"
+            />
             <div className="max-w-md mx-auto">
               <h3 className="text-lg font-bold font-display text-foreground">
                 No matching equipment found
@@ -573,27 +578,34 @@ function BrowsePageContent() {
             </div>
           </div>
         ) : viewMode === "grid" ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+          <PageTransition
+            transitionKey={`grid-${selectedCategory}-${selectedCity}-${sortBy}`}
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6"
+          >
             {filteredListings.map((listing) => (
               <ListingCard key={listing.id} listing={listing} />
             ))}
-          </div>
+          </PageTransition>
         ) : viewMode === "list" ? (
-          <div className="space-y-4">
+          <PageTransition
+            transitionKey={`list-${selectedCategory}-${selectedCity}-${sortBy}`}
+            className="space-y-4"
+          >
             {filteredListings.map((listing) => (
               <Link
                 key={listing.id}
                 href={`/listing/${listing.id}`}
                 className="block group"
               >
-                <div className="bg-card rounded-xl border border-border p-4 flex flex-col sm:flex-row gap-5 hover-lift">
-                  <div className="sm:w-60 aspect-[16/10] sm:aspect-[4/3] rounded-lg overflow-hidden bg-muted shrink-0">
-                    <img
-                      src={listing.images[0]}
-                      alt={listing.title}
-                      className="w-full h-full object-cover hover-zoom-img"
-                    />
-                  </div>
+                <CardTilt maxTilt={1.8} liftPx={2}>
+                  <div className="tilt-elevate bg-card rounded-xl border border-border p-4 flex flex-col sm:flex-row gap-5 transition-[border-color,box-shadow] duration-250">
+                    <div className="sm:w-60 aspect-[16/10] sm:aspect-[4/3] rounded-lg overflow-hidden bg-muted shrink-0">
+                      <img
+                        src={listing.images[0]}
+                        alt={listing.title}
+                        className="w-full h-full object-cover card-parallax-img"
+                      />
+                    </div>
                   <div className="flex-1 flex flex-col justify-between">
                     <div>
                       <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
@@ -635,12 +647,13 @@ function BrowsePageContent() {
                         </span>
                         <span className="text-xs text-muted-foreground">/ day</span>
                       </div>
+                      </div>
                     </div>
                   </div>
-                </div>
+                </CardTilt>
               </Link>
             ))}
-          </div>
+          </PageTransition>
         ) : (
           /* Interactive Map Discovery View */
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 bg-card rounded-2xl border border-border p-4 shadow-sm">
