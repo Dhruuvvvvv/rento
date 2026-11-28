@@ -6,7 +6,8 @@
     "dev": "next dev --webpack",
     "build": "next build --webpack",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "generate:models": "tsx scripts/generate-glb-assets.ts"
   },
   "dependencies": {
     "@gsap/react": "^2.1.2",

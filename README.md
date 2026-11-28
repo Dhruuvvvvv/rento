@@ -8,6 +8,7 @@ Rento 2.0 is a full-stack, production-ready peer-to-peer equipment rental market
 
 - **Framework**: Next.js 16.3.4 (App Router, Webpack build pipeline, Next.js 16 `src/proxy.ts` security & RBAC layer)
 - **Frontend**: React 19.2.8, TypeScript, Tailwind CSS 4, Radix UI, Lucide React
+- **3D & Motion Engine**: Three.js (`0.187`), React Three Fiber (`@react-three/fiber` v9), Drei (`@react-three/drei` v10), GSAP + `ScrollTrigger` (`@gsap/react`), Framer Motion, and indexed glTF 2.0 `.glb` studio models (`public/models/` + `scripts/generate-glb-assets.ts`)
 - **Typography & Design System ("Tactile Field & Studio Ledger")**:
   - Display: `Bricolage Grotesque`
   - UI & Body: `Public Sans`
