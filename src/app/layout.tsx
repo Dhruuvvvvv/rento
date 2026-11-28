@@ -2,8 +2,15 @@ import type { Metadata } from "next";
 import {
   Bricolage_Grotesque,
   Public_Sans,
-  JetBrains_Mono,
+
 } from "next/font/google";
+import localFont from "next/font/local";
+
+const jetbrainsMono = localFont({
+  src: "./fonts/JetBrainsMono-Regular.woff2",
+  variable: "--font-jetbrains-mono",
+  display: "swap",
+});
 import "./globals.css";
 import { Navbar } from "@/components/navbar";
 import { Footer } from "@/components/footer";
@@ -24,11 +31,6 @@ const publicSans = Public_Sans({
   weight: ["400", "500", "600", "700"],
 });
 
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ["latin"],
-  variable: "--font-jetbrains-mono",
-  weight: ["400", "500", "600"],
-});
 
 export const metadata: Metadata = {
   title: "Rento — Verified Equipment & Gear Rental Marketplace",
