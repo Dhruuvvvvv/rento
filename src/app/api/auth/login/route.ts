@@ -5,19 +5,18 @@ import {
   verifyPassword,
   setSessionCookie,
   checkRateLimit,
-  hashPassword,
+  getClientIp,
 } from "@/lib/auth";
-import { mockUsers } from "@/lib/mock-data";
 
 const loginSchema = z.object({
   email: z.string().email("Please enter a valid email address"),
-  password: z.string().min(1, "Password is required"),
+  password: z.string().min(1, "Password is required").max(72),
 });
 
 export async function POST(request: NextRequest) {
   try {
-    const ip = request.headers.get("x-forwarded-for") || "local";
-    const rate = checkRateLimit(`login:${ip}`, 20, 60_000);
+    const ip = getClientIp(request);
+    const rate = checkRateLimit(`login:${ip}`, 15, 60_000);
     if (!rate.allowed) {
       return NextResponse.json(
         { error: "Too many login attempts. Please wait a minute and try again." },
@@ -37,36 +36,10 @@ export async function POST(request: NextRequest) {
     const email = parsed.data.email.trim().toLowerCase();
     const password = parsed.data.password;
 
-    let userRecord = await prisma.user.findUnique({
+    const userRecord = await prisma.user.findUnique({
       where: { email },
       include: { profile: true },
     });
-
-    // Ensure seeded demo accounts are always available even if DB was freshly reset
-    if (!userRecord) {
-      const seedMatch = mockUsers.find((u) => u.email.toLowerCase() === email);
-      if (seedMatch) {
-        const defaultHash = await hashPassword("password123");
-        userRecord = await prisma.user.create({
-          data: {
-            id: seedMatch.id,
-            name: seedMatch.name,
-            email: seedMatch.email.toLowerCase(),
-            phone: seedMatch.phone,
-            passwordHash: defaultHash,
-            role: seedMatch.role,
-            rating: seedMatch.rating,
-            totalReviews: seedMatch.totalReviews,
-            verificationStatus: seedMatch.verificationStatus,
-            emailVerified: true,
-            avatarUrl: seedMatch.avatarUrl,
-            bio: seedMatch.bio,
-            city: seedMatch.city,
-          },
-          include: { profile: true },
-        });
-      }
-    }
 
     if (!userRecord || !userRecord.passwordHash) {
       return NextResponse.json(
@@ -83,12 +56,7 @@ export async function POST(request: NextRequest) {
     }
 
     const valid = await verifyPassword(password, userRecord.passwordHash);
-    // Allow demo accounts to also log in with 'demo123' or 'password123'
-    const isSeedDemo =
-      mockUsers.some((u) => u.email.toLowerCase() === email) &&
-      (password === "password123" || password === "demo123");
-
-    if (!valid && !isSeedDemo) {
+    if (!valid) {
       return NextResponse.json(
         { error: "Invalid email or password." },
         { status: 401 }
@@ -129,4 +97,3 @@ export async function POST(request: NextRequest) {
     );
   }
 }
-

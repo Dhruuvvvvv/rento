@@ -1,16 +1,24 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { checkRateLimit } from "@/lib/auth";
+import {
+  checkRateLimit,
+  getClientIp,
+  generateSecureToken,
+  hashToken,
+} from "@/lib/auth";
 
 const forgotSchema = z.object({
-  email: z.string().email("Please enter a valid email address"),
+  email: z.string().email("Please enter a valid email address").max(255),
 });
+
+const UNIFORM_MESSAGE =
+  "If an account exists for that email, a password reset link has been sent to your registered inbox.";
 
 export async function POST(request: NextRequest) {
   try {
-    const ip = request.headers.get("x-forwarded-for") || "local";
-    const rate = checkRateLimit(`forgot:${ip}`, 10, 60_000);
+    const ip = getClientIp(request);
+    const rate = checkRateLimit(`forgot:${ip}`, 5, 60_000);
     if (!rate.allowed) {
       return NextResponse.json(
         { error: "Too many password reset requests. Please wait a minute." },
@@ -30,41 +38,43 @@ export async function POST(request: NextRequest) {
     const email = parsed.data.email.trim().toLowerCase();
     const user = await prisma.user.findUnique({ where: { email } });
 
-    if (!user) {
-      // Do not leak account existence; return uniform response
-      return NextResponse.json({
-        message:
-          "If an account exists for that email, a password reset link and token have been generated.",
-      });
+    if (!user || user.isSuspended) {
+      return NextResponse.json({ message: UNIFORM_MESSAGE });
     }
 
-    const token = `RST-${Math.random().toString(36).substring(2, 8).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
+    const rawToken = generateSecureToken(32);
+    const hashedToken = hashToken(rawToken);
 
     await prisma.passwordResetToken.create({
       data: {
         userId: user.id,
-        token,
+        token: hashedToken,
         purpose: "PASSWORD_RESET",
         expiresAt: new Date(Date.now() + 1000 * 60 * 30), // 30 minutes
       },
     });
 
+    // Notify user that a reset was requested WITHOUT leaking the reset token
     await prisma.notification.create({
       data: {
         userId: user.id,
         title: "Password Reset Requested",
-        message: `Use reset code ${token} on the Reset Password page within 30 minutes.`,
+        message:
+          "A password reset was requested for your account. If this was not you, please secure your account immediately.",
         type: "SECURITY",
-        link: `/reset-password?token=${token}`,
+        link: "/profile",
       },
     });
 
-    return NextResponse.json({
-      message:
-        "Password reset token generated. Check your inbox or use the development reset link below.",
-      resetToken: token,
-      resetUrl: `/reset-password?token=${token}`,
-    });
+    // TODO: Deliver rawToken via configured transactional email provider (Resend/SES/SMTP).
+    // Never return the reset token or URL in the HTTP response body.
+    if (process.env.NODE_ENV !== "production") {
+      console.info(
+        `[DEV ONLY] Password reset requested for ${email}. Token: ${rawToken}`
+      );
+    }
+
+    return NextResponse.json({ message: UNIFORM_MESSAGE });
   } catch (error) {
     console.error("POST /api/auth/forgot-password error:", error);
     return NextResponse.json(
@@ -73,4 +83,3 @@ export async function POST(request: NextRequest) {
     );
   }
 }
-

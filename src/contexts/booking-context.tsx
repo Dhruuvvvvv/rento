@@ -1,14 +1,24 @@
 "use client";
 
-import React, { createContext, useContext, useState, useCallback, useEffect } from "react";
-import { Booking, BookingStatus } from "@/lib/types";
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useCallback,
+  useEffect,
+  useMemo,
+} from "react";
+import { Booking } from "@/lib/types";
 import { useAuth } from "@/contexts/auth-context";
 
 interface BookingContextType {
   bookings: Booking[];
   isLoading: boolean;
   addBooking: (booking: Booking) => void;
-  cancelBooking: (id: string, reason?: string) => Promise<{ refundAmount?: number }>;
+  cancelBooking: (
+    id: string,
+    reason?: string
+  ) => Promise<{ ok: boolean; refundAmount?: number; error?: string }>;
   updateBookingStatus: (
     id: string,
     action: "APPROVE" | "REJECT" | "START_ACTIVE" | "COMPLETE" | "CANCEL",
@@ -41,12 +51,29 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (user?.id) {
-      refreshBookings();
-    } else {
-      setBookings([]);
+    let active = true;
+    if (!user?.id) {
+      Promise.resolve().then(() => {
+        if (active) setBookings([]);
+      });
+      return () => {
+        active = false;
+      };
     }
-  }, [user?.id, refreshBookings]);
+
+    fetch("/api/bookings", { credentials: "include" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && Array.isArray(data?.bookings)) {
+          setBookings(data.bookings);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
 
   const addBooking = useCallback((booking: Booking) => {
     setBookings((prev) => {
@@ -61,19 +88,6 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
       action: "APPROVE" | "REJECT" | "START_ACTIVE" | "COMPLETE" | "CANCEL",
       reason?: string
     ): Promise<boolean> => {
-      const statusMap: Record<string, BookingStatus> = {
-        APPROVE: "APPROVED",
-        REJECT: "REJECTED",
-        START_ACTIVE: "ACTIVE",
-        COMPLETE: "COMPLETED",
-        CANCEL: "CANCELLED",
-      };
-      const nextStatus = statusMap[action] || "CONFIRMED";
-
-      setBookings((prev) =>
-        prev.map((b) => (b.id === id ? { ...b, status: nextStatus } : b))
-      );
-
       try {
         const res = await fetch(`/api/bookings/${id}`, {
           method: "PATCH",
@@ -83,8 +97,9 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
         });
         if (res.ok) {
           await refreshBookings();
+          return true;
         }
-        return res.ok;
+        return false;
       } catch {
         return false;
       }
@@ -93,15 +108,10 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
   );
 
   const cancelBooking = useCallback(
-    async (id: string, reason?: string): Promise<{ refundAmount?: number }> => {
-      setBookings((prev) =>
-        prev.map((b) =>
-          b.id === id
-            ? { ...b, status: "CANCELLED" as const, paymentStatus: "REFUNDED" as const }
-            : b
-        )
-      );
-
+    async (
+      id: string,
+      reason?: string
+    ): Promise<{ ok: boolean; refundAmount?: number; error?: string }> => {
       try {
         const res = await fetch(`/api/bookings/${id}`, {
           method: "PATCH",
@@ -109,15 +119,15 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
           credentials: "include",
           body: JSON.stringify({ action: "CANCEL", reason }),
         });
+        const data = await res.json().catch(() => ({}));
         if (res.ok) {
-          const data = await res.json();
           await refreshBookings();
-          return { refundAmount: data.refundAmount };
+          return { ok: true, refundAmount: data.refund?.amount ?? data.refundAmount };
         }
+        return { ok: false, error: data.error || "Unable to cancel booking." };
       } catch {
-        // Ignore transient network error
+        return { ok: false, error: "Network error while cancelling booking." };
       }
-      return {};
     },
     [refreshBookings]
   );
@@ -127,20 +137,29 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
     [bookings]
   );
 
+  const value = useMemo(
+    () => ({
+      bookings,
+      isLoading,
+      addBooking,
+      cancelBooking,
+      updateBookingStatus,
+      getBooking,
+      refreshBookings,
+    }),
+    [
+      bookings,
+      isLoading,
+      addBooking,
+      cancelBooking,
+      updateBookingStatus,
+      getBooking,
+      refreshBookings,
+    ]
+  );
+
   return (
-    <BookingContext.Provider
-      value={{
-        bookings,
-        isLoading,
-        addBooking,
-        cancelBooking,
-        updateBookingStatus,
-        getBooking,
-        refreshBookings,
-      }}
-    >
-      {children}
-    </BookingContext.Provider>
+    <BookingContext.Provider value={value}>{children}</BookingContext.Provider>
   );
 }
 

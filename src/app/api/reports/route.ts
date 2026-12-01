@@ -1,37 +1,49 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { getSessionFromCookies } from "@/lib/auth";
+import {
+  getSessionFromCookies,
+  checkRateLimit,
+  getClientIp,
+} from "@/lib/auth";
 
 const createReportSchema = z.object({
   type: z.enum(["REPORT", "DISPUTE"]).default("REPORT"),
   listingId: z.string().optional(),
   targetUserId: z.string().optional(),
   bookingId: z.string().optional(),
-  reason: z.string().min(3, "Reason is required"),
-  details: z.string().min(10, "Please provide at least 10 characters of detail"),
-  claimAmount: z.number().min(0).optional().default(0),
+  reason: z.string().min(3, "Reason is required").max(200),
+  details: z
+    .string()
+    .min(10, "Please provide at least 10 characters of detail")
+    .max(2000),
+  claimAmount: z.number().min(0).max(2000000).optional().default(0),
 });
 
-export async function GET(request: NextRequest) {
+export async function GET() {
   try {
-    const { searchParams } = new URL(request.url);
-    const userId = searchParams.get("userId");
+    const session = await getSessionFromCookies();
+    if (!session) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const isAdmin = session.role === "ADMIN";
 
     const [reports, disputes] = await Promise.all([
       prisma.report.findMany({
-        where: userId ? { reporterId: userId } : {},
+        where: isAdmin ? {} : { reporterId: session.id },
         include: {
-          reporter: { select: { id: true, name: true, email: true } },
+          reporter: { select: { id: true, name: true } },
           listing: { select: { id: true, title: true, location: true } },
-          targetUser: { select: { id: true, name: true, email: true } },
+          targetUser: { select: { id: true, name: true } },
         },
         orderBy: { createdAt: "desc" },
+        take: 100,
       }),
       prisma.dispute.findMany({
-        where: userId ? { initiatorId: userId } : {},
+        where: isAdmin ? {} : { initiatorId: session.id },
         include: {
-          initiator: { select: { id: true, name: true, email: true } },
+          initiator: { select: { id: true, name: true } },
           booking: {
             include: {
               listing: { select: { id: true, title: true } },
@@ -39,6 +51,7 @@ export async function GET(request: NextRequest) {
           },
         },
         orderBy: { createdAt: "desc" },
+        take: 100,
       }),
     ]);
 
@@ -56,15 +69,33 @@ export async function GET(request: NextRequest) {
     });
   } catch (error) {
     console.error("GET /api/reports error:", error);
-    return NextResponse.json({ reports: [], disputes: [] });
+    return NextResponse.json(
+      { error: "Failed to load reports", reports: [], disputes: [] },
+      { status: 500 }
+    );
   }
 }
 
 export async function POST(request: NextRequest) {
   try {
     const session = await getSessionFromCookies();
-    const body = await request.json();
+    if (!session) {
+      return NextResponse.json(
+        { error: "Please sign in to submit a report or dispute." },
+        { status: 401 }
+      );
+    }
 
+    const ip = getClientIp(request);
+    const rate = checkRateLimit(`report:${session.id}:${ip}`, 10, 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: "Too many submissions. Please wait a minute." },
+        { status: 429 }
+      );
+    }
+
+    const body = await request.json();
     const parsed = createReportSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
@@ -73,7 +104,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const userId = session?.id || body.reporterId || "user-3";
+    const userId = session.id;
     const {
       type,
       listingId,
@@ -84,20 +115,49 @@ export async function POST(request: NextRequest) {
       claimAmount,
     } = parsed.data;
 
-    if (type === "DISPUTE" && bookingId) {
-      const dispute = await prisma.dispute.create({
-        data: {
-          bookingId,
-          initiatorId: userId,
-          reason: reason.trim(),
-          description: details.trim(),
-          claimAmount: claimAmount || 0,
-        },
-      });
+    if (type === "DISPUTE") {
+      if (!bookingId) {
+        return NextResponse.json(
+          { error: "bookingId is required to open a dispute." },
+          { status: 400 }
+        );
+      }
 
-      await prisma.booking.update({
+      const booking = await prisma.booking.findUnique({
         where: { id: bookingId },
-        data: { status: "DISPUTED" },
+        include: { listing: true },
+      });
+      if (!booking) {
+        return NextResponse.json({ error: "Booking not found." }, { status: 404 });
+      }
+      if (
+        session.role !== "ADMIN" &&
+        booking.renterId !== userId &&
+        booking.listing.ownerId !== userId
+      ) {
+        return NextResponse.json(
+          { error: "Forbidden: You can only open disputes on your own bookings." },
+          { status: 403 }
+        );
+      }
+
+      const dispute = await prisma.$transaction(async (tx) => {
+        const created = await tx.dispute.create({
+          data: {
+            bookingId: booking.id,
+            initiatorId: userId,
+            reason: reason.trim(),
+            description: details.trim(),
+            claimAmount: Math.min(claimAmount || 0, booking.totalAmount),
+          },
+        });
+
+        await tx.booking.update({
+          where: { id: booking.id },
+          data: { status: "DISPUTED" },
+        });
+
+        return created;
       });
 
       return NextResponse.json(
@@ -138,4 +198,3 @@ export async function POST(request: NextRequest) {
     );
   }
 }
-

@@ -1,37 +1,46 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { getSessionFromCookies } from "@/lib/auth";
+import {
+  getSessionFromCookies,
+  checkRateLimit,
+  getClientIp,
+} from "@/lib/auth";
 import {
   calculateBookingBreakdown,
   hasDateConflict,
+  normalizeUtcDate,
 } from "@/lib/pricing";
 import { generateBookingId } from "@/lib/utils";
-import { getListingById } from "@/lib/mock-data";
 
 const createBookingSchema = z.object({
-  listingId: z.string().min(1, "Listing ID is required"),
+  listingId: z.string().min(1, "Listing ID is required").max(100),
   startDate: z.string().min(1, "Start date is required"),
   endDate: z.string().min(1, "End date is required"),
   renterNotes: z.string().max(500).optional(),
-  instantConfirm: z.boolean().optional(),
 });
 
 export async function GET(request: NextRequest) {
   try {
     const session = await getSessionFromCookies();
     if (!session) {
-      return NextResponse.json({ bookings: [] }, { status: 200 });
+      return NextResponse.json(
+        { error: "Unauthorized", bookings: [] },
+        { status: 401 }
+      );
     }
+
     const { searchParams } = new URL(request.url);
     const roleView = searchParams.get("view") || "renter"; // renter | owner | admin
+    const limit = Math.min(100, Math.max(1, Number(searchParams.get("limit") || 50)));
     const userId =
       session.role === "ADMIN" && searchParams.get("userId")
         ? searchParams.get("userId")!
         : session.id;
 
     const whereClause =
-      roleView === "admin" && session?.role === "ADMIN"
+      roleView === "admin" && session.role === "ADMIN"
         ? {}
         : roleView === "owner"
         ? { listing: { ownerId: userId } }
@@ -71,6 +80,7 @@ export async function GET(request: NextRequest) {
         review: true,
       },
       orderBy: { createdAt: "desc" },
+      take: limit,
     });
 
     return NextResponse.json({
@@ -104,12 +114,24 @@ export async function GET(request: NextRequest) {
     });
   } catch (error) {
     console.error("GET /api/bookings error:", error);
-    return NextResponse.json({ bookings: [] }, { status: 200 });
+    return NextResponse.json(
+      { error: "Failed to load bookings", bookings: [] },
+      { status: 500 }
+    );
   }
 }
 
 export async function POST(request: NextRequest) {
   try {
+    const ip = getClientIp(request);
+    const rate = checkRateLimit(`create-booking:${ip}`, 15, 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: "Too many booking requests. Please wait a minute." },
+        { status: 429 }
+      );
+    }
+
     const session = await getSessionFromCookies();
     if (!session) {
       return NextResponse.json(
@@ -133,168 +155,163 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { listingId, startDate, endDate, renterNotes, instantConfirm } =
-      parsed.data;
+    const { listingId, startDate, endDate, renterNotes } = parsed.data;
     const renterId = session.id;
 
-    // Transactional booking creation to prevent race conditions & date conflicts
-    const result = await prisma.$transaction(async (tx) => {
-      let listing = await tx.listing.findUnique({
-        where: { id: listingId },
-        include: {
-          availabilityBlocks: true,
-          bookings: {
-            where: {
-              status: { in: ["APPROVED", "CONFIRMED", "ACTIVE"] },
-            },
-          },
-        },
-      });
+    // Prevent booking dates in the past
+    const todayUtc = normalizeUtcDate(new Date());
+    const startUtc = normalizeUtcDate(startDate);
+    if (isNaN(startUtc.getTime()) || startUtc < todayUtc) {
+      return NextResponse.json(
+        { error: "Start date cannot be in the past." },
+        { status: 400 }
+      );
+    }
 
-      if (!listing) {
-        const mockFallback = getListingById(listingId);
-        if (!mockFallback) {
-          throw new Error("LISTING_NOT_FOUND");
-        }
-        listing = await tx.listing.create({
-          data: {
-            id: mockFallback.id,
-            ownerId: mockFallback.ownerId,
-            title: mockFallback.title,
-            description: mockFallback.description,
-            category: mockFallback.category,
-            condition: mockFallback.condition,
-            pricePerDay: mockFallback.pricePerDay,
-            securityDeposit: mockFallback.securityDeposit,
-            location: mockFallback.location,
-            city: mockFallback.city || "Chandigarh",
-            latitude: mockFallback.latitude,
-            longitude: mockFallback.longitude,
-            images: mockFallback.images,
-            isAvailable: true,
-          },
+    // Serializable transaction to prevent concurrent double-booking race conditions
+    const result = await prisma.$transaction(
+      async (tx) => {
+        const listing = await tx.listing.findUnique({
+          where: { id: listingId },
           include: {
             availabilityBlocks: true,
-            bookings: true,
-          },
-        });
-      }
-
-      if (!listing.isAvailable || listing.status !== "ACTIVE") {
-        throw new Error("LISTING_UNAVAILABLE");
-      }
-
-      if (listing.ownerId === renterId) {
-        throw new Error("SELF_BOOKING");
-      }
-
-      // Check date conflicts against both AvailabilityBlock and active Bookings
-      const allBlockedRanges = [
-        ...listing.availabilityBlocks.map((b) => ({
-          startDate: b.startDate,
-          endDate: b.endDate,
-        })),
-        ...listing.bookings.map((b) => ({
-          startDate: b.startDate,
-          endDate: b.endDate,
-        })),
-      ];
-
-      if (hasDateConflict(startDate, endDate, allBlockedRanges)) {
-        throw new Error("DATE_CONFLICT");
-      }
-
-      // Server-side authoritative pricing calculation
-      const breakdown = calculateBookingBreakdown(
-        listing.pricePerDay,
-        listing.securityDeposit,
-        startDate,
-        endDate
-      );
-
-      const bookingCode = generateBookingId();
-      const initialStatus = instantConfirm ? "CONFIRMED" : "PENDING";
-
-      const createdBooking = await tx.booking.create({
-        data: {
-          bookingCode,
-          listingId: listing.id,
-          renterId,
-          startDate: new Date(startDate),
-          endDate: new Date(endDate),
-          daysCount: breakdown.daysCount,
-          rentalAmount: breakdown.rentalAmount,
-          serviceFee: breakdown.serviceFee,
-          depositAmount: breakdown.depositAmount,
-          totalAmount: breakdown.totalAmount,
-          status: initialStatus,
-          depositStatus: instantConfirm ? "HELD" : "PENDING",
-          renterNotes: renterNotes?.trim() || null,
-        },
-        include: {
-          listing: true,
-          renter: {
-            select: {
-              id: true,
-              name: true,
-              email: true,
-              phone: true,
-              avatarUrl: true,
-              verificationStatus: true,
+            bookings: {
+              where: {
+                status: { in: ["APPROVED", "CONFIRMED", "ACTIVE"] },
+              },
             },
           },
-        },
-      });
+        });
 
-      await tx.bookingItem.create({
-        data: {
-          bookingId: createdBooking.id,
-          listingId: listing.id,
-          name: listing.title,
-          quantity: 1,
-          pricePerDay: listing.pricePerDay,
-          days: breakdown.daysCount,
-          subtotal: breakdown.rentalAmount,
-        },
-      });
+        if (!listing) {
+          throw new Error("LISTING_NOT_FOUND");
+        }
 
-      await tx.availabilityBlock.create({
-        data: {
-          listingId: listing.id,
-          bookingId: createdBooking.id,
-          startDate: new Date(startDate),
-          endDate: new Date(endDate),
-          reason: "BOOKED",
-        },
-      });
+        if (!listing.isAvailable || listing.status !== "ACTIVE") {
+          throw new Error("LISTING_UNAVAILABLE");
+        }
 
-      await tx.listing.update({
-        where: { id: listing.id },
-        data: { totalBookings: { increment: 1 } },
-      });
+        if (listing.ownerId === renterId) {
+          throw new Error("SELF_BOOKING");
+        }
 
-      await tx.notification.create({
-        data: {
-          userId: listing.ownerId,
-          title: `New Booking Request (${bookingCode})`,
-          message: `Reservation request for "${listing.title}" (${breakdown.daysCount} days, ₹${breakdown.totalAmount.toLocaleString("en-IN")} total).`,
-          type: "OWNER_REQUEST",
-          link: "/owner",
-        },
-      });
+        const allBlockedRanges = [
+          ...listing.availabilityBlocks.map((b) => ({
+            startDate: b.startDate,
+            endDate: b.endDate,
+          })),
+          ...listing.bookings.map((b) => ({
+            startDate: b.startDate,
+            endDate: b.endDate,
+          })),
+        ];
 
-      await tx.notification.create({
-        data: {
-          userId: renterId,
-          title: `Booking ${bookingCode} Created`,
-          message: `Your reservation for "${listing.title}" is recorded. Complete payment or track status in My Rentals.`,
-          type: "BOOKING",
-          link: "/rentals",
-        },
-      });
+        if (hasDateConflict(startDate, endDate, allBlockedRanges)) {
+          throw new Error("DATE_CONFLICT");
+        }
 
-      return { booking: createdBooking, breakdown };
-    });
+        // Server-side authoritative pricing calculation
+        const breakdown = calculateBookingBreakdown(
+          listing.pricePerDay,
+          listing.securityDeposit,
+          startDate,
+          endDate
+        );
+
+        if (
+          breakdown.daysCount < listing.minRentalDays ||
+          breakdown.daysCount > listing.maxRentalDays
+        ) {
+          throw new Error(
+            `RENTAL_DURATION:${listing.minRentalDays}:${listing.maxRentalDays}`
+          );
+        }
+
+        const bookingCode = generateBookingId();
+
+        // Always start in PENDING / deposit PENDING until payment is cryptographically verified
+        const createdBooking = await tx.booking.create({
+          data: {
+            bookingCode,
+            listingId: listing.id,
+            renterId,
+            startDate: new Date(startDate),
+            endDate: new Date(endDate),
+            daysCount: breakdown.daysCount,
+            rentalAmount: breakdown.rentalAmount,
+            serviceFee: breakdown.serviceFee,
+            depositAmount: breakdown.depositAmount,
+            totalAmount: breakdown.totalAmount,
+            status: "PENDING",
+            depositStatus: "PENDING",
+            renterNotes: renterNotes?.trim() || null,
+          },
+          include: {
+            listing: true,
+            renter: {
+              select: {
+                id: true,
+                name: true,
+                email: true,
+                phone: true,
+                avatarUrl: true,
+                verificationStatus: true,
+              },
+            },
+          },
+        });
+
+        await tx.bookingItem.create({
+          data: {
+            bookingId: createdBooking.id,
+            listingId: listing.id,
+            name: listing.title,
+            quantity: 1,
+            pricePerDay: listing.pricePerDay,
+            days: breakdown.daysCount,
+            subtotal: breakdown.rentalAmount,
+          },
+        });
+
+        await tx.availabilityBlock.create({
+          data: {
+            listingId: listing.id,
+            bookingId: createdBooking.id,
+            startDate: new Date(startDate),
+            endDate: new Date(endDate),
+            reason: "BOOKED",
+          },
+        });
+
+        await tx.listing.update({
+          where: { id: listing.id },
+          data: { totalBookings: { increment: 1 } },
+        });
+
+        await tx.notification.create({
+          data: {
+            userId: listing.ownerId,
+            title: `New Booking Request (${bookingCode})`,
+            message: `Reservation request for "${listing.title}" (${breakdown.daysCount} days, ₹${breakdown.totalAmount.toLocaleString("en-IN")} total).`,
+            type: "OWNER_REQUEST",
+            link: "/owner",
+          },
+        });
+
+        await tx.notification.create({
+          data: {
+            userId: renterId,
+            title: `Booking ${bookingCode} Created`,
+            message: `Your reservation for "${listing.title}" is recorded. Complete payment or track status in My Rentals.`,
+            type: "BOOKING",
+            link: "/rentals",
+          },
+        });
+
+        return { booking: createdBooking, breakdown };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+    );
 
     return NextResponse.json(
       {
@@ -311,10 +328,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
     if (message === "LISTING_NOT_FOUND") {
-      return NextResponse.json(
-        { error: "Listing not found." },
-        { status: 404 }
-      );
+      return NextResponse.json({ error: "Listing not found." }, { status: 404 });
     }
     if (message === "LISTING_UNAVAILABLE") {
       return NextResponse.json(
@@ -337,6 +351,13 @@ export async function POST(request: NextRequest) {
         { status: 409 }
       );
     }
+    if (message.startsWith("RENTAL_DURATION:")) {
+      const [, minD, maxD] = message.split(":");
+      return NextResponse.json(
+        { error: `Rental duration must be between ${minD} and ${maxD} days.` },
+        { status: 400 }
+      );
+    }
     console.error("POST /api/bookings error:", error);
     return NextResponse.json(
       { error: "Could not create booking. Please check your dates and try again." },
@@ -344,4 +365,3 @@ export async function POST(request: NextRequest) {
     );
   }
 }
-

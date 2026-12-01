@@ -1,9 +1,61 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { getSessionFromCookies } from "@/lib/auth";
 
+const adminActionSchema = z.object({
+  action: z.enum([
+    "VERIFY_USER",
+    "TOGGLE_SUSPEND_USER",
+    "CHANGE_USER_ROLE",
+    "MODERATE_LISTING",
+    "RESOLVE_REPORT",
+    "RESOLVE_DISPUTE",
+    "MODERATE_REVIEW",
+    "PROCESS_PAYOUT",
+  ]),
+  targetId: z.string().min(1, "targetId is required"),
+  status: z.string().optional(),
+  role: z.enum(["RENTER", "OWNER", "ADMIN"]).optional(),
+  resolution: z.string().max(1000).optional(),
+  adminNotes: z.string().max(1000).optional(),
+  payload: z
+    .object({
+      status: z.string().optional(),
+      role: z.enum(["RENTER", "OWNER", "ADMIN"]).optional(),
+      adminNotes: z.string().max(1000).optional(),
+      resolutionNotes: z.string().max(1000).optional(),
+      resolvedAmount: z.number().min(0).optional(),
+      isApproved: z.boolean().optional(),
+      isFlagged: z.boolean().optional(),
+      targetType: z.string().max(50).optional(),
+    })
+    .optional(),
+});
+
+async function requireAdminSession() {
+  const session = await getSessionFromCookies();
+  if (!session || session.role !== "ADMIN") return null;
+  const adminUser = await prisma.user.findUnique({
+    where: { id: session.id },
+    select: { id: true, role: true, isSuspended: true },
+  });
+  if (!adminUser || adminUser.role !== "ADMIN" || adminUser.isSuspended) {
+    return null;
+  }
+  return session;
+}
+
 export async function GET() {
   try {
+    const session = await requireAdminSession();
+    if (!session) {
+      return NextResponse.json(
+        { error: "Forbidden: Admin privileges required" },
+        { status: 403 }
+      );
+    }
+
     const [
       users,
       listings,
@@ -13,9 +65,19 @@ export async function GET() {
       reviews,
       payouts,
       adminLogs,
+      totalUsers,
+      totalOwners,
+      totalRenters,
+      totalListings,
+      activeListings,
+      totalBookings,
+      activeBookings,
+      openReports,
+      openDisputes,
     ] = await Promise.all([
       prisma.user.findMany({
         orderBy: { createdAt: "desc" },
+        take: 100,
         select: {
           id: true,
           name: true,
@@ -37,6 +99,7 @@ export async function GET() {
           owner: { select: { id: true, name: true, email: true } },
         },
         orderBy: { createdAt: "desc" },
+        take: 100,
       }),
       prisma.booking.findMany({
         include: {
@@ -45,6 +108,7 @@ export async function GET() {
           payment: true,
         },
         orderBy: { createdAt: "desc" },
+        take: 100,
       }),
       prisma.report.findMany({
         include: {
@@ -52,6 +116,7 @@ export async function GET() {
           listing: { select: { id: true, title: true } },
         },
         orderBy: { createdAt: "desc" },
+        take: 100,
       }),
       prisma.dispute.findMany({
         include: {
@@ -61,6 +126,7 @@ export async function GET() {
           },
         },
         orderBy: { createdAt: "desc" },
+        take: 100,
       }),
       prisma.review.findMany({
         include: {
@@ -68,6 +134,7 @@ export async function GET() {
           listing: { select: { id: true, title: true } },
         },
         orderBy: { createdAt: "desc" },
+        take: 100,
       }),
       prisma.ownerPayout.findMany({
         include: {
@@ -75,6 +142,7 @@ export async function GET() {
           booking: { select: { id: true, bookingCode: true } },
         },
         orderBy: { createdAt: "desc" },
+        take: 100,
       }),
       prisma.adminActivityLog.findMany({
         include: {
@@ -83,6 +151,17 @@ export async function GET() {
         orderBy: { createdAt: "desc" },
         take: 30,
       }),
+      prisma.user.count(),
+      prisma.user.count({ where: { role: "OWNER" } }),
+      prisma.user.count({ where: { role: "RENTER" } }),
+      prisma.listing.count(),
+      prisma.listing.count({ where: { status: "ACTIVE", isAvailable: true } }),
+      prisma.booking.count(),
+      prisma.booking.count({
+        where: { status: { in: ["PENDING", "APPROVED", "CONFIRMED", "ACTIVE"] } },
+      }),
+      prisma.report.count({ where: { status: "OPEN" } }),
+      prisma.dispute.count({ where: { status: "OPEN" } }),
     ]);
 
     const nonCancelledBookings = bookings.filter(
@@ -102,22 +181,18 @@ export async function GET() {
 
     return NextResponse.json({
       metrics: {
-        totalUsers: users.length,
-        totalOwners: users.filter((u) => u.role === "OWNER").length,
-        totalRenters: users.filter((u) => u.role === "RENTER").length,
-        activeListings: listings.filter(
-          (l) => l.status === "ACTIVE" && l.isAvailable
-        ).length,
-        totalListings: listings.length,
-        totalBookings: bookings.length,
-        activeBookings: bookings.filter((b) =>
-          ["PENDING", "APPROVED", "CONFIRMED", "ACTIVE"].includes(b.status)
-        ).length,
+        totalUsers,
+        totalOwners,
+        totalRenters,
+        activeListings,
+        totalListings,
+        totalBookings,
+        activeBookings,
         grossBookingVolume,
         platformRevenue,
         escrowHeld,
-        openReports: reports.filter((r) => r.status === "OPEN").length,
-        openDisputes: disputes.filter((d) => d.status === "OPEN").length,
+        openReports,
+        openDisputes,
       },
       users: users.map((u) => ({
         ...u,
@@ -168,20 +243,28 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   try {
-    const session = await getSessionFromCookies();
-    if (!session || session.role !== "ADMIN") {
+    const session = await requireAdminSession();
+    if (!session) {
       return NextResponse.json(
         { error: "Forbidden: Admin privileges required" },
         { status: 403 }
       );
     }
 
-    const body = await request.json();
-    const { action, targetId, payload } = body;
-    const effectiveStatus = body.status ?? payload?.status;
-    const effectiveRole = body.role ?? payload?.role;
+    const rawBody = await request.json();
+    const parsed = adminActionSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || "Invalid admin action" },
+        { status: 400 }
+      );
+    }
+
+    const { action, targetId, payload } = parsed.data;
+    const effectiveStatus = parsed.data.status ?? payload?.status;
+    const effectiveRole = parsed.data.role ?? payload?.role;
     const effectiveAdminNotes =
-      body.resolution ?? body.adminNotes ?? payload?.adminNotes;
+      parsed.data.resolution ?? parsed.data.adminNotes ?? payload?.adminNotes;
 
     let logDetails = "";
 
@@ -193,47 +276,68 @@ export async function POST(request: NextRequest) {
       logDetails = `Verified KYC & identity for user ${targetId}`;
     } else if (action === "TOGGLE_SUSPEND_USER") {
       const user = await prisma.user.findUnique({ where: { id: targetId } });
-      const nextState = !user?.isSuspended;
+      if (!user) {
+        return NextResponse.json({ error: "User not found" }, { status: 404 });
+      }
+      const nextState = !user.isSuspended;
       await prisma.user.update({
         where: { id: targetId },
         data: { isSuspended: nextState },
       });
       logDetails = `${nextState ? "Suspended" : "Reinstated"} user ${targetId}`;
     } else if (action === "CHANGE_USER_ROLE") {
+      if (!effectiveRole) {
+        return NextResponse.json({ error: "role is required" }, { status: 400 });
+      }
       await prisma.user.update({
         where: { id: targetId },
         data: { role: effectiveRole },
       });
       logDetails = `Updated user ${targetId} role to ${effectiveRole}`;
     } else if (action === "MODERATE_LISTING") {
+      const validListingStatus =
+        effectiveStatus === "ACTIVE" ||
+        effectiveStatus === "PAUSED" ||
+        effectiveStatus === "PENDING_REVIEW" ||
+        effectiveStatus === "REJECTED"
+          ? effectiveStatus
+          : "PAUSED";
       await prisma.listing.update({
         where: { id: targetId },
         data: {
-          status: effectiveStatus,
-          isAvailable: effectiveStatus === "ACTIVE",
+          status: validListingStatus,
+          isAvailable: validListingStatus === "ACTIVE",
         },
       });
-      logDetails = `Moderated listing ${targetId} -> ${effectiveStatus}`;
+      logDetails = `Moderated listing ${targetId} -> ${validListingStatus}`;
     } else if (action === "RESOLVE_REPORT") {
+      const validReportStatus =
+        effectiveStatus === "RESOLVED" ||
+        effectiveStatus === "DISMISSED" ||
+        effectiveStatus === "UNDER_REVIEW"
+          ? effectiveStatus
+          : "RESOLVED";
       await prisma.report.update({
         where: { id: targetId },
         data: {
-          status: effectiveStatus || "RESOLVED",
+          status: validReportStatus,
           adminNotes:
             effectiveAdminNotes || "Reviewed and resolved by moderation team.",
           resolvedAt: new Date(),
         },
       });
-      logDetails = `Resolved report ${targetId} (${effectiveStatus || "RESOLVED"})`;
+      logDetails = `Resolved report ${targetId} (${validReportStatus})`;
     } else if (action === "RESOLVE_DISPUTE") {
+      const resolvedAmount = Number(payload?.resolvedAmount || 0);
       const dispute = await prisma.dispute.update({
         where: { id: targetId },
         data: {
           status: "RESOLVED",
           resolutionNotes:
-            payload.resolutionNotes ||
+            payload?.resolutionNotes ||
+            effectiveAdminNotes ||
             "Settled by Rento Escrow Arbitration.",
-          resolvedAmount: Number(payload.resolvedAmount || 0),
+          resolvedAmount,
           resolvedAt: new Date(),
         },
       });
@@ -242,21 +346,18 @@ export async function POST(request: NextRequest) {
         data: {
           status: "COMPLETED",
           depositStatus:
-            Number(payload.resolvedAmount || 0) > 0
-              ? "PARTIALLY_DEDUCTED"
-              : "REFUNDED",
+            resolvedAmount > 0 ? "PARTIALLY_DEDUCTED" : "REFUNDED",
         },
       });
       logDetails = `Resolved dispute ${targetId} on booking ${dispute.bookingId}`;
     } else if (action === "MODERATE_REVIEW") {
+      const isApproved = payload?.isApproved ?? false;
+      const isFlagged = payload?.isFlagged ?? true;
       await prisma.review.update({
         where: { id: targetId },
-        data: {
-          isApproved: Boolean(payload.isApproved),
-          isFlagged: Boolean(payload.isFlagged),
-        },
+        data: { isApproved, isFlagged },
       });
-      logDetails = `Updated review ${targetId} visibility (approved=${payload.isApproved})`;
+      logDetails = `Updated review ${targetId} visibility (approved=${isApproved})`;
     } else if (action === "PROCESS_PAYOUT") {
       await prisma.ownerPayout.update({
         where: { id: targetId },
@@ -299,4 +400,3 @@ export async function POST(request: NextRequest) {
 }
 
 export { POST as PATCH };
-

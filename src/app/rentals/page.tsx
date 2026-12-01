@@ -1,17 +1,19 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import Link from "next/link";
+import { useAuth } from "@/contexts/auth-context";
 import { useBookings } from "@/contexts/booking-context";
 import { useToast } from "@/components/ui/toast";
 import { formatCurrency, formatDateShort, formatDate } from "@/lib/utils";
 import { StatusBadge } from "@/components/status-badge";
 import { PageTransition } from "@/components/animations/PageTransition";
 import { EmptyState3D } from "@/components/3d/EmptyState3D";
+import { RenterBidsPanel } from "@/components/bidding/renter-bids-panel";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Modal } from "@/components/ui/modal";
-import type { Booking } from "@/lib/types";
+import type { Bid, Booking } from "@/lib/types";
 import {
   Calendar,
   Receipt,
@@ -20,16 +22,70 @@ import {
   MessageSquare,
   CheckCircle2,
   IndianRupee,
+  Lock,
 } from "lucide-react";
 
 export default function MyRentals() {
-  const { bookings, cancelBooking, updateBookingStatus } = useBookings();
+  const { user, isLoggedIn, isLoading: authLoading } = useAuth();
+  const { bookings, cancelBooking, updateBookingStatus, refreshBookings } = useBookings();
   const { toast } = useToast();
 
   const [selectedBooking, setSelectedBooking] = useState<Booking | null>(null);
+  const [bookingToCancel, setBookingToCancel] = useState<Booking | null>(null);
   const [disputeBooking, setDisputeBooking] = useState<Booking | null>(null);
   const [disputeReason, setDisputeReason] = useState("");
-  const [activeTab, setActiveTab] = useState<"bookings" | "payments">("bookings");
+  const [activeTab, setActiveTab] = useState<"bookings" | "bids" | "payments">(
+    () => {
+      if (typeof window !== "undefined") {
+        const tabParam = new URLSearchParams(window.location.search).get("tab");
+        if (
+          tabParam === "bids" ||
+          tabParam === "payments" ||
+          tabParam === "bookings"
+        ) {
+          return tabParam;
+        }
+      }
+      return "bookings";
+    }
+  );
+  const [myBids, setMyBids] = useState<Bid[]>([]);
+  const [loadingBids, setLoadingBids] = useState(false);
+
+  const loadMyBids = async () => {
+    setLoadingBids(true);
+    try {
+      const res = await fetch("/api/bids/mine", { credentials: "include" });
+      if (res.ok) {
+        const data = await res.json();
+        setMyBids(Array.isArray(data?.bids) ? data.bids : []);
+      }
+    } catch {
+      // Ignore
+    } finally {
+      setLoadingBids(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!user?.id) return;
+    let active = true;
+    fetch("/api/bids/mine", { credentials: "include" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && Array.isArray(data?.bids)) {
+          setMyBids(data.bids);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
+
+  const actionableBidsCount = myBids.filter((b) =>
+    ["COUNTERED", "ACCEPTED"].includes(b.status)
+  ).length;
 
   const upcoming = bookings.filter((b) =>
     ["PENDING", "APPROVED", "CONFIRMED", "ACTIVE"].includes(b.status)
@@ -38,17 +94,36 @@ export default function MyRentals() {
     ["COMPLETED", "CANCELLED", "REJECTED", "DISPUTED"].includes(b.status)
   );
 
-  const handleCancel = async (booking: Booking) => {
-    await cancelBooking(booking.id, "Cancelled by customer from My Rentals");
+  const handleConfirmCancel = async () => {
+    if (!bookingToCancel) return;
+    const target = bookingToCancel;
+    const res = await cancelBooking(target.id, "Cancelled by customer from My Rentals");
+    setBookingToCancel(null);
+    if (!res.ok) {
+      toast({
+        title: "Cancellation Failed",
+        description: res.error || "Could not cancel this booking.",
+        variant: "error",
+      });
+      return;
+    }
     toast({
       title: "Booking Cancelled & Refund Initiated",
-      description: `Escrow refund for ${booking.listing?.title || booking.id} has been queued.`,
+      description: `Escrow refund for ${target.listing?.title || target.id} has been queued.`,
       variant: "info",
     });
   };
 
   const handleCompleteHandover = async (booking: Booking) => {
-    await updateBookingStatus(booking.id, "COMPLETE");
+    const ok = await updateBookingStatus(booking.id, "COMPLETE");
+    if (!ok) {
+      toast({
+        title: "Action Not Permitted",
+        description: "Only the equipment owner can finalize equipment return.",
+        variant: "error",
+      });
+      return;
+    }
     toast({
       title: "Equipment Return Confirmed",
       description: `Your ${formatCurrency(
@@ -62,28 +137,57 @@ export default function MyRentals() {
     e.preventDefault();
     if (!disputeBooking) return;
     try {
-      await fetch("/api/reports", {
+      const res = await fetch("/api/reports", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({
-          targetType: "BOOKING",
-          targetId: disputeBooking.id,
+          type: "DISPUTE",
+          bookingId: disputeBooking.id,
           reason: "BOOKING_DISPUTE",
-          details: disputeReason,
+          details: disputeReason.trim(),
         }),
       });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast({
+          title: "Dispute Submission Failed",
+          description: data.error || "Please provide at least 10 characters of detail.",
+          variant: "error",
+        });
+        return;
+      }
+      await refreshBookings();
+      setDisputeBooking(null);
+      setDisputeReason("");
+      toast({
+        title: "Escrow Dispute Logged",
+        description: "Deposit release is frozen while Rento Trust & Safety reviews your case.",
+        variant: "info",
+      });
     } catch {
-      // Fallback
+      toast({
+        title: "Network Error",
+        description: "Could not submit dispute. Please try again.",
+        variant: "error",
+      });
     }
-    setDisputeBooking(null);
-    setDisputeReason("");
-    toast({
-      title: "Escrow Dispute Logged",
-      description: "Deposit release is frozen while Rento Trust & Safety reviews your case.",
-      variant: "info",
-    });
   };
+
+  if (!authLoading && !isLoggedIn) {
+    return (
+      <div className="min-h-[70vh] flex flex-col items-center justify-center p-4 text-center space-y-4">
+        <Lock className="w-10 h-10 text-muted-foreground" aria-hidden="true" />
+        <h1 className="text-2xl font-extrabold font-display">Sign in to view your rentals</h1>
+        <p className="text-sm text-muted-foreground max-w-md">
+          Track active equipment bookings, escrow deposits, and handover receipts once signed in.
+        </p>
+        <Button asChild>
+          <Link href="/login?next=/rentals">Sign In</Link>
+        </Button>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-background py-10 px-4 sm:px-6 lg:px-8">
@@ -99,7 +203,7 @@ export default function MyRentals() {
             </h1>
           </div>
 
-          <div className="flex items-center gap-2 bg-card p-1 rounded-xl border border-border">
+          <div className="flex flex-wrap items-center gap-2 bg-card p-1 rounded-xl border border-border">
             <button
               type="button"
               onClick={() => setActiveTab("bookings")}
@@ -110,6 +214,28 @@ export default function MyRentals() {
               }`}
             >
               Equipment Bookings ({bookings.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("bids")}
+              className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                activeTab === "bids"
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <span>My Bids &amp; Offers ({myBids.length})</span>
+              {actionableBidsCount > 0 && (
+                <span
+                  className={`px-1.5 py-0.2 rounded-full font-mono text-[10px] tabular-nums ${
+                    activeTab === "bids"
+                      ? "bg-white/20 text-white"
+                      : "bg-[#D95D39] text-white"
+                  }`}
+                >
+                  {actionableBidsCount}
+                </span>
+              )}
             </button>
             <button
               type="button"
@@ -125,7 +251,26 @@ export default function MyRentals() {
           </div>
         </div>
 
-        {activeTab === "bookings" ? (
+        {activeTab === "bids" ? (
+          <PageTransition transitionKey="rentals-bids" className="space-y-6">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xl font-bold font-display text-foreground">
+                My Bids &amp; Offers ({myBids.length})
+              </h2>
+              <Link
+                href="/browse"
+                className="text-xs font-semibold text-primary hover:underline"
+              >
+                + Explore Negotiable Gear
+              </Link>
+            </div>
+            <RenterBidsPanel
+              bids={myBids}
+              loading={loadingBids}
+              onRefresh={loadMyBids}
+            />
+          </PageTransition>
+        ) : activeTab === "bookings" ? (
           <PageTransition transitionKey="rentals-bookings" className="space-y-8">
             {/* Upcoming & Active Rentals */}
             <section className="space-y-4">
@@ -218,7 +363,7 @@ export default function MyRentals() {
                           <Button
                             variant="destructive"
                             size="sm"
-                            onClick={() => handleCancel(booking)}
+                            onClick={() => setBookingToCancel(booking)}
                           >
                             Cancel
                           </Button>
@@ -354,13 +499,23 @@ export default function MyRentals() {
                       <td className="p-4">
                         <Badge
                           variant={
-                            b.status === "CANCELLED" ? "warning" : "success"
+                            b.status === "CANCELLED" || b.status === "REJECTED"
+                              ? "warning"
+                              : b.status === "DISPUTED"
+                              ? "destructive"
+                              : b.status === "PENDING"
+                              ? "secondary"
+                              : "success"
                           }
                         >
-                          {b.status === "CANCELLED"
+                          {b.status === "CANCELLED" || b.status === "REJECTED"
                             ? "REFUNDED"
                             : b.status === "COMPLETED"
                             ? "DEPOSIT RELEASED"
+                            : b.status === "DISPUTED"
+                            ? "DISPUTE FROZEN"
+                            : b.status === "PENDING"
+                            ? "PAYMENT PENDING"
                             : "ESCROW LOCKED"}
                         </Badge>
                       </td>
@@ -385,9 +540,10 @@ export default function MyRentals() {
         {selectedBooking && (
           <div className="space-y-4 text-xs">
             <div className="flex items-center gap-3 p-3 rounded-xl bg-muted/60 border border-border">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={selectedBooking.listing?.images?.[0]}
-                alt=""
+                alt={selectedBooking.listing?.title || "Booked equipment"}
                 className="w-14 h-14 rounded-lg object-cover"
               />
               <div>
@@ -463,10 +619,12 @@ export default function MyRentals() {
         <form onSubmit={handleFileDispute} className="space-y-4">
           <textarea
             required
+            minLength={10}
+            aria-label="Dispute details"
             rows={4}
             value={disputeReason}
             onChange={(e) => setDisputeReason(e.target.value)}
-            placeholder="Describe what happened during pickup or return..."
+            placeholder="Describe what happened during pickup or return (minimum 10 characters)..."
             className="w-full rounded-lg border border-border bg-background p-3 text-sm"
           />
           <div className="flex justify-end gap-2">
@@ -482,6 +640,29 @@ export default function MyRentals() {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Confirm Cancellation Modal */}
+      <Modal
+        open={!!bookingToCancel}
+        onClose={() => setBookingToCancel(null)}
+        title="Cancel Booking?"
+        description="Your refundable security deposit will be returned per the listing's cancellation policy."
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-foreground">
+            Are you sure you want to cancel your reservation for{" "}
+            <strong>{bookingToCancel?.listing?.title || bookingToCancel?.bookingCode}</strong>?
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setBookingToCancel(null)}>
+              Keep Booking
+            </Button>
+            <Button variant="destructive" onClick={handleConfirmCancel}>
+              Confirm Cancellation
+            </Button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

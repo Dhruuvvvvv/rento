@@ -44,6 +44,8 @@ export default function CreateListing() {
     location: "",
     city: "Patiala",
     cancellationPolicy: "FLEXIBLE",
+    allowBidding: true,
+    minBidDailyRate: "",
     images: [] as string[],
   });
 
@@ -165,6 +167,11 @@ export default function CreateListing() {
           condition: parsed.data.condition,
           pricePerDay: parsed.data.price,
           securityDeposit: parsed.data.deposit,
+          allowBidding: formData.allowBidding,
+          minBidDailyRate:
+            formData.allowBidding && formData.minBidDailyRate !== ""
+              ? Number(formData.minBidDailyRate)
+              : null,
           location: parsed.data.location,
           city: parsed.data.city,
           cancellationPolicy: formData.cancellationPolicy,
@@ -416,6 +423,56 @@ export default function CreateListing() {
                 </p>
               )}
             </div>
+          </div>
+          {/* Negotiation & Bidding Controls */}
+          <div className="rounded-xl border border-border bg-muted/40 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <p className="text-xs font-bold text-foreground">
+                  Negotiation &amp; Bidding
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  Allow renters to submit competing daily offers ranked by our
+                  Renter Rating &amp; Bid Score.
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  checked={formData.allowBidding}
+                  onChange={(e) =>
+                    setFormData({ ...formData, allowBidding: e.target.checked })
+                  }
+                  className="rounded border-border accent-primary w-4 h-4"
+                />
+                Allow Renters to Bid
+              </label>
+            </div>
+
+            {formData.allowBidding && (
+              <div className="pt-2 border-t border-border/70">
+                <label className="block text-xs font-semibold mb-1.5">
+                  Minimum Bid Price (₹/day, Optional)
+                </label>
+                <Input
+                  type="number"
+                  min="1"
+                  placeholder={
+                    formData.price
+                      ? `Defaults to ₹${Math.round(Number(formData.price) * 0.7)} (70% of base)`
+                      : "Defaults to 70% of base daily price"
+                  }
+                  value={formData.minBidDailyRate}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      minBidDailyRate: e.target.value,
+                    })
+                  }
+                  className="font-mono text-xs"
+                />
+              </div>
+            )}
           </div>
         </section>
 

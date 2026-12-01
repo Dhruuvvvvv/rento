@@ -1,21 +1,31 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { hashPassword, setSessionCookie, checkRateLimit } from "@/lib/auth";
+import {
+  hashPassword,
+  setSessionCookie,
+  checkRateLimit,
+  getClientIp,
+  generateSecureToken,
+  hashToken,
+} from "@/lib/auth";
 
 const registerSchema = z.object({
-  name: z.string().min(2, "Full name must be at least 2 characters"),
-  email: z.string().email("Please enter a valid email address"),
-  phone: z.string().min(10, "Phone number must be at least 10 digits"),
-  password: z.string().min(6, "Password must be at least 6 characters"),
+  name: z.string().min(2, "Full name must be at least 2 characters").max(100),
+  email: z.string().email("Please enter a valid email address").max(255),
+  phone: z.string().min(10, "Phone number must be at least 10 digits").max(20),
+  password: z
+    .string()
+    .min(8, "Password must be at least 8 characters")
+    .max(72, "Password must be at most 72 characters"),
   role: z.enum(["RENTER", "OWNER"]).default("RENTER"),
-  city: z.string().optional().default("Chandigarh"),
+  city: z.string().max(100).optional().default("Chandigarh"),
 });
 
 export async function POST(request: NextRequest) {
   try {
-    const ip = request.headers.get("x-forwarded-for") || "local";
-    const rate = checkRateLimit(`register:${ip}`, 15, 60_000);
+    const ip = getClientIp(request);
+    const rate = checkRateLimit(`register:${ip}`, 10, 60_000);
     if (!rate.allowed) {
       return NextResponse.json(
         { error: "Too many registration attempts. Please try again shortly." },
@@ -39,13 +49,14 @@ export async function POST(request: NextRequest) {
     const existing = await prisma.user.findUnique({ where: { email } });
     if (existing) {
       return NextResponse.json(
-        { error: "An account with this email already exists. Please log in." },
+        { error: "Unable to create account with this email. Please sign in or reset your password." },
         { status: 409 }
       );
     }
 
     const passwordHash = await hashPassword(parsed.data.password);
-    const verificationToken = `VERIFY-${Math.random().toString(36).substring(2, 10).toUpperCase()}`;
+    const rawVerificationToken = generateSecureToken(32);
+    const hashedVerificationToken = hashToken(rawVerificationToken);
 
     const createdUser = await prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
@@ -56,7 +67,7 @@ export async function POST(request: NextRequest) {
           passwordHash,
           role: parsed.data.role,
           city: parsed.data.city || "Chandigarh",
-          verificationStatus: "PENDING",
+          verificationStatus: "UNVERIFIED",
           emailVerified: false,
         },
       });
@@ -72,7 +83,7 @@ export async function POST(request: NextRequest) {
       await tx.passwordResetToken.create({
         data: {
           userId: user.id,
-          token: verificationToken,
+          token: hashedVerificationToken,
           purpose: "EMAIL_VERIFICATION",
           expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24),
         },
@@ -114,7 +125,6 @@ export async function POST(request: NextRequest) {
           city: createdUser.city,
           createdAt: createdUser.createdAt.toISOString(),
         },
-        verificationToken,
       },
       { status: 201 }
     );
@@ -126,4 +136,3 @@ export async function POST(request: NextRequest) {
     );
   }
 }
-

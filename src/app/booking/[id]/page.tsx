@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import type { Listing } from "@/lib/types";
+import type { Booking, Listing } from "@/lib/types";
 import {
   CheckCircle2,
   ShieldCheck,
@@ -35,12 +35,15 @@ function BookingPageContent() {
   const router = useRouter();
   const { toast } = useToast();
 
-  const listingId = params.id as string;
-  const startDate = searchParams.get("start");
-  const endDate = searchParams.get("end");
+  const routeId = params.id as string;
+  const queryStart = searchParams.get("start");
+  const queryEnd = searchParams.get("end");
 
-  const [listing, setListing] = useState<Listing | null>(() => getListingById(listingId) ?? null);
-  const [loadingListing, setLoadingListing] = useState<boolean>(() => !getListingById(listingId));
+  const [existingBooking, setExistingBooking] = useState<Booking | null>(null);
+  const [listing, setListing] = useState<Listing | null>(() => getListingById(routeId) ?? null);
+  const [loadingListing, setLoadingListing] = useState<boolean>(
+    () => !getListingById(routeId) || !queryStart || !queryEnd
+  );
 
   const { refreshBookings } = useBookings();
   const { user, isLoading: authLoading } = useAuth();
@@ -54,21 +57,59 @@ function BookingPageContent() {
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const [bookingRef, setBookingRef] = useState("");
   const [createdBookingDbId, setCreatedBookingDbId] = useState("");
-  const [razorpayOrderId, setRazorpayOrderId] = useState("");
   const [razorpayPaymentId, setRazorpayPaymentId] = useState("");
 
   useEffect(() => {
-    setLoadingListing(true);
-    fetch(`/api/listings/${listingId}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data?.listing) {
-          setListing(data.listing);
+    let active = true;
+
+    async function loadTarget() {
+      if (!queryStart || !queryEnd) {
+        try {
+          const bRes = await fetch(`/api/bookings/${routeId}`, { credentials: "include" });
+          if (bRes.ok) {
+            const bData = await bRes.json();
+            if (active && bData?.booking) {
+              setExistingBooking(bData.booking);
+              if (bData.booking.listing) {
+                setListing(bData.booking.listing);
+              }
+              if (bData.booking.renterNotes) {
+                setNotes(bData.booking.renterNotes);
+              }
+              setLoadingListing(false);
+              return;
+            }
+          }
+        } catch {
+          // Fall through to listing lookup
         }
-      })
-      .catch(() => {})
-      .finally(() => setLoadingListing(false));
-  }, [listingId]);
+      }
+
+      try {
+        const res = await fetch(`/api/listings/${routeId}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (active && data?.listing) {
+            setListing(data.listing);
+          }
+        }
+      } catch {
+        // Fallback already populated
+      } finally {
+        if (active) setLoadingListing(false);
+      }
+    }
+
+    loadTarget();
+    return () => {
+      active = false;
+    };
+  }, [routeId, queryStart, queryEnd]);
+
+  const startDate = existingBooking?.startDate ?? queryStart;
+  const endDate = existingBooking?.endDate ?? queryEnd;
+  const negotiatedDailyRate = existingBooking?.negotiatedDailyRate ?? null;
+  const effectiveDailyRate = negotiatedDailyRate ?? listing?.pricePerDay ?? 0;
 
   if (loadingListing) {
     return (
@@ -92,7 +133,9 @@ function BookingPageContent() {
   }
 
   if (!authLoading && !user) {
-    const returnUrl = `/booking/${listingId}?start=${encodeURIComponent(startDate)}&end=${encodeURIComponent(endDate)}`;
+    const returnUrl = existingBooking
+      ? `/booking/${routeId}`
+      : `/booking/${routeId}?start=${encodeURIComponent(startDate)}&end=${encodeURIComponent(endDate)}`;
     return (
       <div className="max-w-xl mx-auto py-20 px-4 text-center space-y-5">
         <div className="w-12 h-12 rounded-2xl bg-primary/10 text-primary flex items-center justify-center mx-auto">
@@ -118,62 +161,76 @@ function BookingPageContent() {
     );
   }
 
-  const financials = computeBookingFinancials({
-    startDate: new Date(startDate),
-    endDate: new Date(endDate),
-    pricePerDay: listing.pricePerDay,
-    deposit: listing.deposit ?? listing.securityDeposit ?? 0,
-    quantity: 1,
-  });
+  const financials = existingBooking
+    ? {
+        totalDays: existingBooking.daysCount || existingBooking.totalDays || 1,
+        subtotal: Math.round(
+          effectiveDailyRate *
+            (existingBooking.daysCount || existingBooking.totalDays || 1)
+        ),
+        discountAmount: Math.max(
+          0,
+          Math.round(
+            effectiveDailyRate *
+              (existingBooking.daysCount || existingBooking.totalDays || 1)
+          ) - existingBooking.rentalAmount
+        ),
+        rentalAmount: existingBooking.rentalAmount,
+        serviceFee: existingBooking.serviceFee ?? 0,
+        depositAmount: existingBooking.depositAmount,
+        totalAmount: existingBooking.totalAmount,
+      }
+    : computeBookingFinancials({
+        startDate: new Date(startDate),
+        endDate: new Date(endDate),
+        pricePerDay: listing.pricePerDay,
+        deposit: listing.deposit ?? listing.securityDeposit ?? 0,
+        quantity: 1,
+      });
 
-  const handlePaymentSubmit = async (e: React.FormEvent, simulateFailure = false) => {
+  const handlePaymentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setPaymentError(null);
-
-    if (simulateFailure) {
-      setPaymentError(
-        "Razorpay Payment Authorization Failed (BAD_REQUEST_PAYMENT_DECLINED). Your bank declined the transaction. No funds were deducted. Please retry."
-      );
-      toast({
-        title: "Payment Declined",
-        description: "Simulated payment failure triggered. You can retry checkout safely.",
-        variant: "error",
-      });
-      return;
-    }
-
     setIsProcessing(true);
 
     try {
-      // 1. Create booking on server (validates dates, availability, and computes server-side totals)
-      const bookingRes = await fetch("/api/bookings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({
-          listingId: listing.id,
-          startDate,
-          endDate,
-          renterNotes: notes,
-        }),
-      });
+      let dbBookingId: string;
+      let createdCode: string;
 
-      const bData = await bookingRes.json().catch(() => ({}));
-      if (!bookingRes.ok || !bData?.booking?.id) {
-        const errMsg =
-          bData?.error || "Could not create booking. Please check dates and try again.";
-        setPaymentError(errMsg);
-        toast({
-          title: "Booking Failed",
-          description: errMsg,
-          variant: "error",
+      if (existingBooking) {
+        dbBookingId = existingBooking.id;
+        createdCode = existingBooking.bookingCode || existingBooking.id;
+      } else {
+        // 1. Create booking on server (validates dates, availability, and computes server-side totals)
+        const bookingRes = await fetch("/api/bookings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({
+            listingId: listing.id,
+            startDate,
+            endDate,
+            renterNotes: notes,
+          }),
         });
-        setIsProcessing(false);
-        return;
-      }
 
-      const dbBookingId: string = bData.booking.id;
-      const createdCode: string = bData.booking.bookingCode || dbBookingId;
+        const bData = await bookingRes.json().catch(() => ({}));
+        if (!bookingRes.ok || !bData?.booking?.id) {
+          const errMsg =
+            bData?.error || "Could not create booking. Please check dates and try again.";
+          setPaymentError(errMsg);
+          toast({
+            title: "Booking Failed",
+            description: errMsg,
+            variant: "error",
+          });
+          setIsProcessing(false);
+          return;
+        }
+
+        dbBookingId = bData.booking.id;
+        createdCode = bData.booking.bookingCode || dbBookingId;
+      }
 
       // 2. Create Razorpay Order in database
       const orderRes = await fetch("/api/payments/razorpay/order", {
@@ -192,37 +249,44 @@ function BookingPageContent() {
         return;
       }
 
-      const orderId: string = oData.orderId || `order_${dbBookingId}`;
-      let paymentId: string = oData.sandboxPayload?.razorpay_payment_id || `pay_${dbBookingId}`;
-
-      // 3. Verify payment signature & capture escrow in database
-      if (oData.sandboxPayload) {
-        const verifyRes = await fetch("/api/payments/razorpay/verify", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "include",
-          body: JSON.stringify({
-            bookingId: dbBookingId,
-            ...oData.sandboxPayload,
-            method: `${paymentMethod} / Razorpay Escrow`,
-          }),
+      // 3. Verify payment signature & capture escrow in database (fail closed if unverified)
+      if (!oData.sandboxPayload) {
+        setPaymentError(
+          "Live Razorpay Checkout modal integration is required to capture live payments. Your booking has been saved as PENDING in My Rentals."
+        );
+        toast({
+          title: "Payment Verification Required",
+          description: "Complete checkout via Razorpay to confirm this reservation.",
+          variant: "info",
         });
-
-        if (!verifyRes.ok) {
-          const vData = await verifyRes.json().catch(() => ({}));
-          const errMsg = vData?.error || "Payment verification failed.";
-          setPaymentError(errMsg);
-          toast({ title: "Verification Failed", description: errMsg, variant: "error" });
-          setIsProcessing(false);
-          return;
-        }
-        paymentId = oData.sandboxPayload.razorpay_payment_id || paymentId;
+        setIsProcessing(false);
+        return;
       }
+
+      const verifyRes = await fetch("/api/payments/razorpay/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          bookingId: dbBookingId,
+          ...oData.sandboxPayload,
+          method: `${paymentMethod} / Razorpay Escrow`,
+        }),
+      });
+
+      if (!verifyRes.ok) {
+        const vData = await verifyRes.json().catch(() => ({}));
+        const errMsg = vData?.error || "Payment verification failed.";
+        setPaymentError(errMsg);
+        toast({ title: "Verification Failed", description: errMsg, variant: "error" });
+        setIsProcessing(false);
+        return;
+      }
+      const paymentId: string = oData.sandboxPayload.razorpay_payment_id;
 
       await refreshBookings();
       setCreatedBookingDbId(dbBookingId);
       setBookingRef(createdCode);
-      setRazorpayOrderId(orderId);
       setRazorpayPaymentId(paymentId);
       setStep(3);
 
@@ -322,13 +386,35 @@ function BookingPageContent() {
 
               {/* Financial Breakdown */}
               <div className="space-y-3">
-                <h3 className="text-sm font-bold font-display uppercase tracking-wider text-foreground">
-                  Server-Verified Financial Ledger
-                </h3>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold font-display uppercase tracking-wider text-foreground">
+                    Server-Verified Financial Ledger
+                  </h3>
+                  {negotiatedDailyRate !== null && (
+                    <Badge variant="success" className="font-mono text-[10px]">
+                      Negotiated Rate (Accepted Bid)
+                    </Badge>
+                  )}
+                </div>
                 <div className="bg-background rounded-xl border border-border p-4 space-y-2.5 text-sm">
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">
-                      {formatCurrency(listing.pricePerDay)} × {financials.totalDays} days
+                      {negotiatedDailyRate !== null &&
+                      negotiatedDailyRate !== listing.pricePerDay ? (
+                        <>
+                          <span className="line-through opacity-60 mr-1.5 font-mono tabular-nums">
+                            {formatCurrency(listing.pricePerDay)}
+                          </span>
+                          <span className="font-mono font-bold text-[#15803D] tabular-nums">
+                            {formatCurrency(negotiatedDailyRate)}
+                          </span>
+                          <span> × {financials.totalDays} days</span>
+                        </>
+                      ) : (
+                        <>
+                          {formatCurrency(effectiveDailyRate)} × {financials.totalDays} days
+                        </>
+                      )}
                     </span>
                     <span className="font-mono font-semibold tabular-nums">
                       {formatCurrency(financials.subtotal)}
@@ -481,7 +567,7 @@ function BookingPageContent() {
                 </button>
               </div>
 
-              <form onSubmit={(e) => handlePaymentSubmit(e, false)} className="space-y-5">
+              <form onSubmit={handlePaymentSubmit} className="space-y-5">
                 {paymentMethod === "UPI" && (
                   <div className="space-y-3 bg-muted/40 p-4 rounded-xl border border-border">
                     <Label htmlFor="upi-input" className="text-xs font-semibold">
@@ -553,14 +639,6 @@ function BookingPageContent() {
                     Back
                   </Button>
                   <Button
-                    type="button"
-                    variant="ghost"
-                    onClick={(e) => handlePaymentSubmit(e, true)}
-                    className="text-xs text-muted-foreground hover:text-destructive"
-                  >
-                    Test Failed Payment
-                  </Button>
-                  <Button
                     type="submit"
                     disabled={isProcessing}
                     className="flex-1 h-11 font-bold gap-2"
@@ -617,6 +695,23 @@ function BookingPageContent() {
                     {formatDate(startDate)} – {formatDate(endDate)}
                   </span>
                 </div>
+                {negotiatedDailyRate !== null && (
+                  <div className="flex justify-between items-center">
+                    <span className="text-muted-foreground">
+                      Negotiated Rate (Accepted Bid)
+                    </span>
+                    <span className="font-mono tabular-nums">
+                      {negotiatedDailyRate !== listing.pricePerDay && (
+                        <span className="line-through text-muted-foreground mr-1.5">
+                          {formatCurrency(listing.pricePerDay)}
+                        </span>
+                      )}
+                      <span className="font-bold text-[#15803D]">
+                        {formatCurrency(negotiatedDailyRate)}/day
+                      </span>
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Rental + Protection Fee</span>
                   <span className="font-mono tabular-nums">

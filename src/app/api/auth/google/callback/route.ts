@@ -103,7 +103,7 @@ export async function GET(request: NextRequest) {
     }
 
     const profile = (await profileRes.json()) as GoogleUserInfo;
-    if (!profile.sub || !profile.email) {
+    if (!profile.sub || !profile.email || profile.email_verified !== true) {
       return loginErrorUrl("google_profile_incomplete");
     }
 
@@ -140,7 +140,7 @@ export async function GET(request: NextRequest) {
             passwordHash: null,
             role: requestedRole,
             emailVerified: true,
-            verificationStatus: "VERIFIED",
+            verificationStatus: "UNVERIFIED",
             avatarUrl: profile.picture || null,
             city: "Patiala",
           },

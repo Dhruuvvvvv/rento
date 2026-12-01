@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
 interface CardTiltProps {
   children: ReactNode;
@@ -12,7 +12,7 @@ interface CardTiltProps {
 /**
  * Pure GPU-composited CSS 3D perspective card tilt + cursor parallax variables.
  * Uses rAF without React state updates to guarantee 0 re-renders on pointer move,
- * and gates spatial motion behind fine-pointer + prefers-reduced-motion checks.
+ * caches media queries on mount, and cleans up pending animation frames on unmount.
  */
 export function CardTilt({
   children,
@@ -22,22 +22,31 @@ export function CardTilt({
 }: CardTiltProps) {
   const cardRef = useRef<HTMLDivElement>(null);
   const rafRef = useRef<number | null>(null);
+  const canTiltRef = useRef(false);
 
-  const canTilt = () => {
-    if (typeof window === "undefined") return false;
-    return (
-      window.matchMedia("(hover: hover) and (pointer: fine)").matches &&
-      !window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    );
-  };
+  useEffect(() => {
+    const mqHover = window.matchMedia("(hover: hover) and (pointer: fine)");
+    const mqReduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const update = () => {
+      canTiltRef.current = mqHover.matches && !mqReduced.matches;
+    };
+    update();
+    mqHover.addEventListener("change", update);
+    mqReduced.addEventListener("change", update);
+    return () => {
+      mqHover.removeEventListener("change", update);
+      mqReduced.removeEventListener("change", update);
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    };
+  }, []);
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!canTilt()) return;
+    if (!canTiltRef.current) return;
     const el = cardRef.current;
     if (!el) return;
 
     const rect = el.getBoundingClientRect();
-    const nx = (e.clientX - rect.left) / rect.width - 0.5; // -0.5 .. 0.5
+    const nx = (e.clientX - rect.left) / rect.width - 0.5;
     const ny = (e.clientY - rect.top) / rect.height - 0.5;
 
     if (rafRef.current) cancelAnimationFrame(rafRef.current);

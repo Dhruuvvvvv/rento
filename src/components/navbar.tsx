@@ -2,12 +2,11 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useSyncExternalStore } from "react";
 import { useAuth } from "@/contexts/auth-context";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { getWishlist } from "@/lib/wishlist";
-import { mockNotifications } from "@/lib/mock-data";
 import type { NotificationItem } from "@/lib/types";
 import {
   Package,
@@ -25,37 +24,55 @@ import {
   ShieldAlert,
   CheckCheck,
   ChevronDown,
-  Sparkles,
 } from "lucide-react";
+
+function subscribeWishlist(cb: () => void) {
+  window.addEventListener("wishlist-change", cb);
+  window.addEventListener("storage", cb);
+  return () => {
+    window.removeEventListener("wishlist-change", cb);
+    window.removeEventListener("storage", cb);
+  };
+}
 
 export function Navbar() {
   const pathname = usePathname();
-  const { user, isLoggedIn, login, logout } = useAuth();
+  const { user, isLoggedIn, logout } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [wishlistCount, setWishlistCount] = useState(0);
-  const [notifications, setNotifications] = useState<NotificationItem[]>(mockNotifications);
+  const wishlistCount = useSyncExternalStore(
+    subscribeWishlist,
+    () => getWishlist().length,
+    () => 0
+  );
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [notifOpen, setNotifOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const notifRef = useRef<HTMLDivElement>(null);
   const accountRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const syncWishlist = () => setWishlistCount(getWishlist().length);
-    syncWishlist();
-    window.addEventListener("wishlist-change", syncWishlist);
-    return () => window.removeEventListener("wishlist-change", syncWishlist);
-  }, []);
+    let active = true;
+    if (!isLoggedIn) {
+      Promise.resolve().then(() => {
+        if (active) setNotifications([]);
+      });
+      return () => {
+        active = false;
+      };
+    }
 
-  useEffect(() => {
-    if (!isLoggedIn) return;
     fetch("/api/notifications", { credentials: "include" })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (Array.isArray(data?.notifications) && data.notifications.length > 0) {
+        if (active && Array.isArray(data?.notifications)) {
           setNotifications(data.notifications);
         }
       })
       .catch(() => {});
+
+    return () => {
+      active = false;
+    };
   }, [isLoggedIn, user?.id]);
 
   useEffect(() => {
@@ -67,8 +84,19 @@ export function Navbar() {
         setAccountMenuOpen(false);
       }
     };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setNotifOpen(false);
+        setAccountMenuOpen(false);
+        setMobileMenuOpen(false);
+      }
+    };
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
   }, []);
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
@@ -79,7 +107,17 @@ export function Navbar() {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       credentials: "include",
-      body: JSON.stringify({ markAll: true }),
+      body: JSON.stringify({ markAllRead: true }),
+    }).catch(() => {});
+  };
+
+  const markSingleRead = (id: string) => {
+    setNotifications((prev) =>
+      prev.map((n) => (n.id === id ? { ...n, isRead: true } : n))
+    );
+    fetch(`/api/notifications/${id}/read`, {
+      method: "PATCH",
+      credentials: "include",
     }).catch(() => {});
   };
 
@@ -112,13 +150,16 @@ export function Navbar() {
                 </span>
               </div>
               <span className="text-[10px] text-muted-foreground tracking-wider uppercase font-mono hidden sm:block">
-                Field & Studio Ledger
+                Field &amp; Studio Ledger
               </span>
             </div>
           </Link>
 
           {/* Desktop Center Navigation */}
-          <nav className="hidden lg:flex items-center gap-1 bg-card/80 p-1 rounded-xl border border-border/80">
+          <nav
+            aria-label="Primary navigation"
+            className="hidden lg:flex items-center gap-1 bg-card/80 p-1 rounded-xl border border-border/80"
+          >
             {navLinks.map((item) => {
               const Icon = item.icon;
               const active = isActive(item.href);
@@ -126,13 +167,14 @@ export function Navbar() {
                 <Link
                   key={item.href}
                   href={item.href}
+                  aria-current={active ? "page" : undefined}
                   className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                     active
                       ? "bg-primary text-primary-foreground shadow-xs"
                       : "text-muted-foreground hover:text-foreground hover:bg-muted/70"
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5" />
+                  <Icon className="w-3.5 h-3.5" aria-hidden="true" />
                   {item.label}
                 </Link>
               );
@@ -141,10 +183,10 @@ export function Navbar() {
 
           {/* Desktop Right Utilities */}
           <div className="hidden lg:flex items-center gap-2">
-            {/* Wishlist Link */}
             <Link
               href="/wishlist"
-              aria-label="Wishlist"
+              aria-label={`Saved wishlist (${wishlistCount} items)`}
+              aria-current={isActive("/wishlist") ? "page" : undefined}
               className={`relative inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border transition-colors ${
                 isActive("/wishlist")
                   ? "border-primary bg-primary/8 text-primary"
@@ -152,6 +194,7 @@ export function Navbar() {
               }`}
             >
               <Heart
+                aria-hidden="true"
                 className={`w-3.5 h-3.5 ${
                   wishlistCount > 0 ? "fill-[#D95D39] text-[#D95D39]" : ""
                 }`}
@@ -164,104 +207,129 @@ export function Navbar() {
               )}
             </Link>
 
-            {/* Notifications Popover */}
-            <div className="relative" ref={notifRef}>
-              <button
-                type="button"
-                onClick={() => setNotifOpen((prev) => !prev)}
-                aria-label="Notifications"
-                className="relative p-2 rounded-lg border border-border bg-card text-foreground hover:bg-muted/70 transition-colors cursor-pointer"
-              >
-                <Bell className="w-4 h-4" />
-                {unreadCount > 0 && (
-                  <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-secondary text-white font-mono text-[10px] font-bold flex items-center justify-center tabular-nums">
-                    {unreadCount}
-                  </span>
-                )}
-              </button>
-
-              {notifOpen && (
-                <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-xl border border-border bg-card shadow-xl overflow-hidden z-50 animate-in fade-in zoom-in-95 origin-top-right">
-                  <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-muted/40">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold font-display uppercase tracking-wider text-foreground">
-                        Activity Ledger
-                      </span>
-                      {unreadCount > 0 && (
-                        <Badge variant="default" className="text-[10px] px-1.5 py-0">
-                          {unreadCount} new
-                        </Badge>
-                      )}
-                    </div>
-                    {unreadCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={markAllRead}
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:underline cursor-pointer"
-                      >
-                        <CheckCheck className="w-3.5 h-3.5" />
-                        Mark all read
-                      </button>
-                    )}
-                  </div>
-                  <div className="max-h-80 overflow-y-auto divide-y divide-border/60">
-                    {notifications.map((n) => (
-                      <Link
-                        key={n.id}
-                        href={n.link || "/rentals"}
-                        onClick={() => setNotifOpen(false)}
-                        className={`block px-4 py-3 hover:bg-muted/50 transition-colors ${
-                          !n.isRead ? "bg-primary/5" : ""
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <p className="text-xs font-semibold text-foreground">
-                            {n.title}
-                          </p>
-                          {!n.isRead && (
-                            <span className="w-2 h-2 rounded-full bg-secondary shrink-0 mt-1" />
-                          )}
-                        </div>
-                        <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">
-                          {n.body || n.message}
-                        </p>
-                      </Link>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-
             {isLoggedIn && user ? (
               <>
-                <Link href="/owner">
-                  <Button
-                    variant={isActive("/owner") ? "default" : "outline"}
-                    size="sm"
-                    className="gap-1.5"
+                {/* Notifications Popover */}
+                <div className="relative" ref={notifRef}>
+                  <button
+                    type="button"
+                    onClick={() => setNotifOpen((prev) => !prev)}
+                    aria-label="Notifications"
+                    aria-expanded={notifOpen}
+                    aria-haspopup="menu"
+                    className="relative p-2 rounded-lg border border-border bg-card text-foreground hover:bg-muted/70 transition-colors cursor-pointer"
                   >
-                    <LayoutDashboard className="w-3.5 h-3.5" />
+                    <Bell className="w-4 h-4" aria-hidden="true" />
+                    {unreadCount > 0 && (
+                      <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-secondary text-white font-mono text-[10px] font-bold flex items-center justify-center tabular-nums">
+                        {unreadCount}
+                      </span>
+                    )}
+                  </button>
+
+                  {notifOpen && (
+                    <div
+                      role="menu"
+                      className="absolute right-0 mt-2 w-80 sm:w-96 rounded-xl border border-border bg-card shadow-xl overflow-hidden z-50 animate-fade-in origin-top-right"
+                    >
+                      <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-muted/40">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-bold font-display uppercase tracking-wider text-foreground">
+                            Activity Ledger
+                          </span>
+                          {unreadCount > 0 && (
+                            <Badge variant="default" className="text-[10px] px-1.5 py-0">
+                              {unreadCount} new
+                            </Badge>
+                          )}
+                        </div>
+                        {unreadCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={markAllRead}
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:underline cursor-pointer"
+                          >
+                            <CheckCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                            Mark all read
+                          </button>
+                        )}
+                      </div>
+                      <div className="max-h-80 overflow-y-auto divide-y divide-border/60">
+                        {notifications.length === 0 ? (
+                          <p className="px-4 py-6 text-xs text-muted-foreground text-center">
+                            You&apos;re all caught up — no notifications yet.
+                          </p>
+                        ) : (
+                          notifications.map((n) => (
+                            <Link
+                              key={n.id}
+                              href={n.link || "/rentals"}
+                              onClick={() => {
+                                if (!n.isRead) markSingleRead(n.id);
+                                setNotifOpen(false);
+                              }}
+                              className={`block px-4 py-3 hover:bg-muted/50 transition-colors ${
+                                !n.isRead
+                                  ? n.type === "BID_NUDGE_INCREASE"
+                                    ? "bg-[#D95D39]/10"
+                                    : n.type === "BID_ACCEPTED"
+                                    ? "bg-[#15803D]/10"
+                                    : "bg-primary/5"
+                                  : ""
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <p className="text-xs font-semibold text-foreground">
+                                  {n.title}
+                                </p>
+                                {!n.isRead && (
+                                  <span className="w-2 h-2 rounded-full bg-secondary shrink-0 mt-1" />
+                                )}
+                              </div>
+                              <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">
+                                {n.body || n.message}
+                              </p>
+                            </Link>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <Button
+                  asChild
+                  variant={isActive("/owner") ? "default" : "outline"}
+                  size="sm"
+                  className="gap-1.5"
+                >
+                  <Link href="/owner">
+                    <LayoutDashboard className="w-3.5 h-3.5" aria-hidden="true" />
                     Owner Studio
-                  </Button>
-                </Link>
+                  </Link>
+                </Button>
 
                 {user.role === "ADMIN" && (
-                  <Link href="/admin">
-                    <Button
-                      variant={isActive("/admin") ? "secondary" : "outline"}
-                      size="sm"
-                      className="gap-1.5 border-secondary/40"
-                    >
-                      <ShieldAlert className="w-3.5 h-3.5 text-secondary" />
+                  <Button
+                    asChild
+                    variant={isActive("/admin") ? "secondary" : "outline"}
+                    size="sm"
+                    className="gap-1.5 border-secondary/40"
+                  >
+                    <Link href="/admin">
+                      <ShieldAlert className="w-3.5 h-3.5 text-secondary" aria-hidden="true" />
                       Admin
-                    </Button>
-                  </Link>
+                    </Link>
+                  </Button>
                 )}
 
-                {/* User Account Dropdown with Quick Role Switcher */}
+                {/* User Account Dropdown */}
                 <div className="relative" ref={accountRef}>
                   <button
                     type="button"
+                    aria-label={`Account menu for ${user.name}`}
+                    aria-expanded={accountMenuOpen}
+                    aria-haspopup="menu"
                     onClick={() => setAccountMenuOpen((prev) => !prev)}
                     className="inline-flex items-center gap-2 pl-2.5 pr-2 py-1.5 rounded-lg border border-border bg-card hover:bg-muted/70 text-xs font-semibold text-foreground transition-colors cursor-pointer"
                   >
@@ -271,11 +339,14 @@ export function Navbar() {
                     <span className="max-w-[96px] truncate">
                       {user.name?.split(" ")[0]}
                     </span>
-                    <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />
+                    <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" aria-hidden="true" />
                   </button>
 
                   {accountMenuOpen && (
-                    <div className="absolute right-0 mt-2 w-64 rounded-xl border border-border bg-card shadow-xl overflow-hidden z-50 animate-in fade-in zoom-in-95 origin-top-right">
+                    <div
+                      role="menu"
+                      className="absolute right-0 mt-2 w-64 rounded-xl border border-border bg-card shadow-xl overflow-hidden z-50 animate-fade-in origin-top-right"
+                    >
                       <div className="px-4 py-3 border-b border-border bg-muted/40">
                         <p className="text-xs font-bold text-foreground truncate">
                           {user.name}
@@ -298,88 +369,55 @@ export function Navbar() {
                       <div className="p-1.5 space-y-0.5">
                         <Link
                           href="/profile"
+                          role="menuitem"
                           onClick={() => setAccountMenuOpen(false)}
                           className="flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium text-foreground hover:bg-muted transition-colors"
                         >
-                          <User className="w-3.5 h-3.5 text-muted-foreground" />
-                          Account & KYC Settings
+                          <User className="w-3.5 h-3.5 text-muted-foreground" aria-hidden="true" />
+                          Account &amp; KYC Settings
                         </Link>
                         <Link
                           href="/rentals"
+                          role="menuitem"
                           onClick={() => setAccountMenuOpen(false)}
                           className="flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium text-foreground hover:bg-muted transition-colors"
                         >
-                          <ShoppingBag className="w-3.5 h-3.5 text-muted-foreground" />
-                          Bookings & Escrow Ledger
+                          <ShoppingBag className="w-3.5 h-3.5 text-muted-foreground" aria-hidden="true" />
+                          Bookings &amp; Escrow Ledger
                         </Link>
                         <Link
                           href="/owner"
+                          role="menuitem"
                           onClick={() => setAccountMenuOpen(false)}
                           className="flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium text-foreground hover:bg-muted transition-colors"
                         >
-                          <LayoutDashboard className="w-3.5 h-3.5 text-muted-foreground" />
+                          <LayoutDashboard className="w-3.5 h-3.5 text-muted-foreground" aria-hidden="true" />
                           Owner Dashboard
                         </Link>
-                        <Link
-                          href="/admin"
-                          onClick={() => setAccountMenuOpen(false)}
-                          className="flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium text-foreground hover:bg-muted transition-colors"
-                        >
-                          <ShieldAlert className="w-3.5 h-3.5 text-secondary" />
-                          Admin Control Room
-                        </Link>
-                      </div>
-
-                      {/* Instant Persona Switcher for seamless review */}
-                      <div className="px-3 py-2 border-t border-border bg-muted/30">
-                        <p className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground mb-1.5 flex items-center gap-1">
-                          <Sparkles className="w-3 h-3 text-primary" />
-                          Quick Persona Switch
-                        </p>
-                        <div className="grid grid-cols-3 gap-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              login("sneha@example.com", "password123");
-                              setAccountMenuOpen(false);
-                            }}
-                            className="px-2 py-1 rounded text-[11px] font-medium bg-card border border-border hover:border-primary text-foreground cursor-pointer"
+                        {user.role === "ADMIN" && (
+                          <Link
+                            href="/admin"
+                            role="menuitem"
+                            onClick={() => setAccountMenuOpen(false)}
+                            className="flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium text-foreground hover:bg-muted transition-colors"
                           >
-                            Renter
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              login("arjun@example.com", "password123");
-                              setAccountMenuOpen(false);
-                            }}
-                            className="px-2 py-1 rounded text-[11px] font-medium bg-card border border-border hover:border-primary text-foreground cursor-pointer"
-                          >
-                            Owner
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              login("admin@rento.com", "password123");
-                              setAccountMenuOpen(false);
-                            }}
-                            className="px-2 py-1 rounded text-[11px] font-medium bg-card border border-border hover:border-primary text-foreground cursor-pointer"
-                          >
-                            Admin
-                          </button>
-                        </div>
+                            <ShieldAlert className="w-3.5 h-3.5 text-secondary" aria-hidden="true" />
+                            Admin Control Room
+                          </Link>
+                        )}
                       </div>
 
                       <div className="p-1.5 border-t border-border">
                         <button
                           type="button"
+                          role="menuitem"
                           onClick={() => {
                             logout();
                             setAccountMenuOpen(false);
                           }}
                           className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
                         >
-                          <LogOut className="w-3.5 h-3.5" />
+                          <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
                           Sign Out
                         </button>
                       </div>
@@ -389,14 +427,12 @@ export function Navbar() {
               </>
             ) : (
               <div className="flex items-center gap-2">
-                <Link href="/login">
-                  <Button variant="ghost" size="sm">
-                    Login
-                  </Button>
-                </Link>
-                <Link href="/register">
-                  <Button size="sm">Sign Up</Button>
-                </Link>
+                <Button asChild variant="ghost" size="sm">
+                  <Link href="/login">Login</Link>
+                </Button>
+                <Button asChild size="sm">
+                  <Link href="/register">Sign Up</Link>
+                </Button>
               </div>
             )}
           </div>
@@ -405,10 +441,11 @@ export function Navbar() {
           <div className="flex lg:hidden items-center gap-2">
             <Link
               href="/wishlist"
-              aria-label="Wishlist"
-              className="relative p-2 rounded-lg border border-border bg-card"
+              aria-label={`Wishlist (${wishlistCount} items)`}
+              className="relative p-2.5 rounded-lg border border-border bg-card"
             >
               <Heart
+                aria-hidden="true"
                 className={`w-4 h-4 ${
                   wishlistCount > 0 ? "fill-[#D95D39] text-[#D95D39]" : ""
                 }`}
@@ -417,7 +454,8 @@ export function Navbar() {
             <button
               type="button"
               aria-label="Toggle Menu"
-              className="p-2 rounded-lg border border-border bg-card hover:bg-muted transition-colors"
+              aria-expanded={mobileMenuOpen}
+              className="p-2.5 rounded-lg border border-border bg-card hover:bg-muted transition-colors cursor-pointer"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
             >
               {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
@@ -427,52 +465,57 @@ export function Navbar() {
 
         {/* Mobile Drawer */}
         {mobileMenuOpen && (
-          <div className="lg:hidden py-4 border-t border-border space-y-2 animate-in fade-in slide-in-from-top-2">
+          <div className="lg:hidden py-4 border-t border-border space-y-2 animate-fade-in">
             <div className="grid grid-cols-1 gap-1">
               {navLinks.map((item) => {
                 const Icon = item.icon;
                 return (
-                  <Link
+                  <Button
                     key={item.href}
-                    href={item.href}
-                    onClick={() => setMobileMenuOpen(false)}
+                    asChild
+                    variant="ghost"
+                    className="w-full justify-start gap-2.5"
                   >
-                    <Button variant="ghost" className="w-full justify-start gap-2.5">
-                      <Icon className="w-4 h-4 text-primary" />
+                    <Link href={item.href} onClick={() => setMobileMenuOpen(false)}>
+                      <Icon className="w-4 h-4 text-primary" aria-hidden="true" />
                       {item.label}
-                    </Button>
-                  </Link>
+                    </Link>
+                  </Button>
                 );
               })}
-              <Link href="/wishlist" onClick={() => setMobileMenuOpen(false)}>
-                <Button variant="ghost" className="w-full justify-start gap-2.5">
-                  <Heart className="w-4 h-4 text-secondary" />
+              <Button asChild variant="ghost" className="w-full justify-start gap-2.5">
+                <Link href="/wishlist" onClick={() => setMobileMenuOpen(false)}>
+                  <Heart className="w-4 h-4 text-secondary" aria-hidden="true" />
                   Wishlist ({wishlistCount})
+                </Link>
+              </Button>
+              {isLoggedIn && (
+                <Button asChild variant="ghost" className="w-full justify-start gap-2.5">
+                  <Link href="/owner" onClick={() => setMobileMenuOpen(false)}>
+                    <LayoutDashboard className="w-4 h-4 text-primary" aria-hidden="true" />
+                    Owner Studio
+                  </Link>
                 </Button>
-              </Link>
-              <Link href="/owner" onClick={() => setMobileMenuOpen(false)}>
-                <Button variant="ghost" className="w-full justify-start gap-2.5">
-                  <LayoutDashboard className="w-4 h-4 text-primary" />
-                  Owner Studio
+              )}
+              {isLoggedIn && user?.role === "ADMIN" && (
+                <Button asChild variant="ghost" className="w-full justify-start gap-2.5">
+                  <Link href="/admin" onClick={() => setMobileMenuOpen(false)}>
+                    <ShieldAlert className="w-4 h-4 text-secondary" aria-hidden="true" />
+                    Admin Console
+                  </Link>
                 </Button>
-              </Link>
-              <Link href="/admin" onClick={() => setMobileMenuOpen(false)}>
-                <Button variant="ghost" className="w-full justify-start gap-2.5">
-                  <ShieldAlert className="w-4 h-4 text-secondary" />
-                  Admin Console
-                </Button>
-              </Link>
+              )}
             </div>
 
             <div className="pt-3 border-t border-border">
               {isLoggedIn ? (
                 <div className="space-y-2">
-                  <Link href="/profile" onClick={() => setMobileMenuOpen(false)}>
-                    <Button variant="outline" className="w-full justify-start gap-2">
-                      <User className="w-4 h-4" />
+                  <Button asChild variant="outline" className="w-full justify-start gap-2">
+                    <Link href="/profile" onClick={() => setMobileMenuOpen(false)}>
+                      <User className="w-4 h-4" aria-hidden="true" />
                       {user?.name} ({user?.role})
-                    </Button>
-                  </Link>
+                    </Link>
+                  </Button>
                   <Button
                     variant="destructive"
                     className="w-full justify-start gap-2"
@@ -481,20 +524,22 @@ export function Navbar() {
                       setMobileMenuOpen(false);
                     }}
                   >
-                    <LogOut className="w-4 h-4" />
+                    <LogOut className="w-4 h-4" aria-hidden="true" />
                     Logout
                   </Button>
                 </div>
               ) : (
                 <div className="grid grid-cols-2 gap-2">
-                  <Link href="/login" onClick={() => setMobileMenuOpen(false)}>
-                    <Button variant="outline" className="w-full">
+                  <Button asChild variant="outline" className="w-full">
+                    <Link href="/login" onClick={() => setMobileMenuOpen(false)}>
                       Login
-                    </Button>
-                  </Link>
-                  <Link href="/register" onClick={() => setMobileMenuOpen(false)}>
-                    <Button className="w-full">Sign Up</Button>
-                  </Link>
+                    </Link>
+                  </Button>
+                  <Button asChild className="w-full">
+                    <Link href="/register" onClick={() => setMobileMenuOpen(false)}>
+                      Sign Up
+                    </Link>
+                  </Button>
                 </div>
               )}
             </div>

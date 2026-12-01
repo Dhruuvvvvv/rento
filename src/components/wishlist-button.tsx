@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Heart } from "lucide-react";
 import { toggleWishlist, isInWishlist } from "@/lib/wishlist";
 import { useAuth } from "@/contexts/auth-context";
@@ -12,34 +12,39 @@ interface WishlistButtonProps {
   className?: string;
 }
 
-export function WishlistButton({ listingId, className }: WishlistButtonProps) {
-  const [wishlisted, setWishlisted] = useState(false);
-  const [animating, setAnimating] = useState(false);
-  const { user, isLoggedIn } = useAuth();
-  const { toast } = useToast();
+function subscribeWishlist(callback: () => void) {
+  window.addEventListener("wishlist-change", callback);
+  window.addEventListener("storage", callback);
+  return () => {
+    window.removeEventListener("wishlist-change", callback);
+    window.removeEventListener("storage", callback);
+  };
+}
 
-  useEffect(() => {
-    setWishlisted(isInWishlist(listingId));
-    const handleSync = () => setWishlisted(isInWishlist(listingId));
-    window.addEventListener("wishlist-change", handleSync);
-    return () => window.removeEventListener("wishlist-change", handleSync);
-  }, [listingId]);
+export function WishlistButton({ listingId, className }: WishlistButtonProps) {
+  const wishlisted = useSyncExternalStore(
+    subscribeWishlist,
+    () => isInWishlist(listingId),
+    () => false
+  );
+  const [animating, setAnimating] = useState(false);
+  const { isLoggedIn } = useAuth();
+  const { toast } = useToast();
 
   const handleToggle = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
     const newState = toggleWishlist(listingId);
-    setWishlisted(newState);
     setAnimating(true);
     setTimeout(() => setAnimating(false), 240);
 
-    // Sync with backend only when authenticated
-    if (isLoggedIn && user?.id) {
+    // Sync with backend when authenticated (server derives userId from session)
+    if (isLoggedIn) {
       fetch("/api/wishlist", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ userId: user.id, listingId }),
+        body: JSON.stringify({ listingId }),
       }).catch(() => {});
     }
 
@@ -68,7 +73,7 @@ export function WishlistButton({ listingId, className }: WishlistButtonProps) {
         wishlisted
           ? "bg-card border-[#D95D39]/45 shadow-[0_4px_12px_-2px_rgba(217,93,57,0.25)]"
           : "bg-card/90 hover:bg-card border-border/80 hover:border-[#D95D39]/35",
-        animating && "scale-118",
+        animating && "motion-safe:scale-110",
         className
       )}
       aria-label={wishlisted ? "Remove from wishlist" : "Add to wishlist"}
@@ -76,7 +81,7 @@ export function WishlistButton({ listingId, className }: WishlistButtonProps) {
       {animating && wishlisted && (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 rounded-full ring-2 ring-[#D95D39]/55 animate-ping"
+          className="pointer-events-none absolute inset-0 rounded-full ring-2 ring-[#D95D39]/55 motion-safe:animate-ping"
         />
       )}
       <Heart

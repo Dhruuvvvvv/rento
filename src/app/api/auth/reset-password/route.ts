@@ -1,15 +1,32 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { hashPassword } from "@/lib/auth";
+import {
+  hashPassword,
+  hashToken,
+  checkRateLimit,
+  getClientIp,
+} from "@/lib/auth";
 
 const resetSchema = z.object({
-  token: z.string().min(4, "Reset token is required"),
-  password: z.string().min(6, "New password must be at least 6 characters"),
+  token: z.string().min(16, "Invalid reset token").max(256),
+  password: z
+    .string()
+    .min(8, "New password must be at least 8 characters")
+    .max(72, "New password must be at most 72 characters"),
 });
 
 export async function POST(request: NextRequest) {
   try {
+    const ip = getClientIp(request);
+    const rate = checkRateLimit(`reset:${ip}`, 10, 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: "Too many attempts. Please wait a minute and try again." },
+        { status: 429 }
+      );
+    }
+
     const body = await request.json();
     const parsed = resetSchema.safeParse(body);
     if (!parsed.success) {
@@ -19,12 +36,19 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const hashedInput = hashToken(parsed.data.token.trim());
     const record = await prisma.passwordResetToken.findUnique({
-      where: { token: parsed.data.token.trim() },
+      where: { token: hashedInput },
       include: { user: true },
     });
 
-    if (!record || record.usedAt || record.expiresAt < new Date()) {
+    if (
+      !record ||
+      record.purpose !== "PASSWORD_RESET" ||
+      record.usedAt ||
+      record.expiresAt < new Date() ||
+      record.user.isSuspended
+    ) {
       return NextResponse.json(
         { error: "Invalid or expired reset token. Please request a new one." },
         { status: 400 }
@@ -64,4 +88,3 @@ export async function POST(request: NextRequest) {
     );
   }
 }
-

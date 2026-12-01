@@ -31,6 +31,21 @@ export type PayoutStatus = "PENDING" | "PROCESSING" | "PAID" | "FAILED";
 export type ReportStatus = "OPEN" | "UNDER_REVIEW" | "RESOLVED" | "DISMISSED";
 export type DisputeStatus = "OPEN" | "UNDER_REVIEW" | "RESOLVED" | "CLOSED";
 export type ItemRequestStatus = "OPEN" | "FULFILLED" | "CLOSED";
+export type BidStatus =
+  | "PENDING"
+  | "COUNTERED"
+  | "ACCEPTED"
+  | "REJECTED"
+  | "OUTBID"
+  | "WITHDRAWN"
+  | "EXPIRED";
+export type BidBadge = "Best Overall" | "Highest Bid" | "Top Rated Renter" | null;
+export type BidNotificationType =
+  | "BID_RECEIVED"
+  | "BID_NUDGE_INCREASE"
+  | "BID_ACCEPTED"
+  | "BID_REJECTED"
+  | "BID_OUTBID";
 
 export interface Profile {
   id: string;
@@ -88,6 +103,9 @@ export interface Listing {
   status?: ListingStatus;
   cancellationPolicy?: CancellationPolicy;
   pricePerDay: number;
+  basePrice?: number;
+  allowBidding?: boolean;
+  minBidDailyRate?: number | null;
   securityDeposit: number;
   deposit?: number;
   latitude: number;
@@ -166,6 +184,8 @@ export interface Booking {
   deposit?: number;
   depositAmount: number;
   totalAmount: number;
+  bidId?: string | null;
+  negotiatedDailyRate?: number | null;
   status: BookingStatus;
   paymentStatus?: string;
   depositStatus?: DepositStatus;
@@ -219,8 +239,46 @@ export interface Notification {
   body?: string;
   type: string;
   link?: string | null;
+  listingId?: string | null;
+  bidId?: string | null;
+  targetRate?: number | null;
   isRead: boolean;
+  read?: boolean;
   createdAt: string;
+}
+
+export interface BidScoreBreakdown {
+  priceScore: number;
+  ratingScore: number;
+  trustScore: number;
+  totalScore: number;
+  badge: BidBadge;
+}
+
+export interface Bid {
+  id: string;
+  listingId: string;
+  renterId: string;
+  startDate: string;
+  endDate: string;
+  proposedDailyRate: number;
+  eventualDailyRate?: number | null;
+  ownerTargetRate?: number | null;
+  renterNote?: string | null;
+  ownerMessage?: string | null;
+  status: BidStatus;
+  compositeScore: number;
+  scoreBreakdown?: BidScoreBreakdown;
+  bookingId?: string | null;
+  expiresAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  listing?: Listing;
+  renter?: User & {
+    completedRentals?: number;
+    disputeCount?: number;
+  };
+  booking?: Booking | null;
 }
 
 export type NotificationItem = Notification;

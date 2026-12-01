@@ -1,78 +1,87 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { getSessionFromCookies, setSessionCookie } from "@/lib/auth";
+import {
+  getSessionFromCookies,
+  setSessionCookie,
+  hashToken,
+  checkRateLimit,
+  getClientIp,
+} from "@/lib/auth";
+
+const verifySchema = z.object({
+  token: z.string().min(16, "Verification token is required").max(256),
+});
 
 export async function POST(request: NextRequest) {
   try {
+    const ip = getClientIp(request);
+    const rate = checkRateLimit(`verify-email:${ip}`, 10, 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: "Too many verification attempts. Please try again shortly." },
+        { status: 429 }
+      );
+    }
+
     const body = await request.json().catch(() => ({}));
-    const token = body.token as string | undefined;
+    const parsed = verifySchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "A valid email verification token is required." },
+        { status: 400 }
+      );
+    }
+
     const session = await getSessionFromCookies();
+    const hashedInput = hashToken(parsed.data.token.trim());
 
-    if (token) {
-      const record = await prisma.passwordResetToken.findUnique({
-        where: { token: token.trim() },
-        include: { user: true },
-      });
+    const record = await prisma.passwordResetToken.findUnique({
+      where: { token: hashedInput },
+      include: { user: true },
+    });
 
-      if (!record || record.usedAt || record.expiresAt < new Date()) {
-        return NextResponse.json(
-          { error: "Invalid or expired verification token." },
-          { status: 400 }
-        );
-      }
+    if (
+      !record ||
+      record.purpose !== "EMAIL_VERIFICATION" ||
+      record.usedAt ||
+      record.expiresAt < new Date()
+    ) {
+      return NextResponse.json(
+        { error: "Invalid or expired verification token." },
+        { status: 400 }
+      );
+    }
 
-      const updatedUser = await prisma.user.update({
+    const updatedUser = await prisma.$transaction(async (tx) => {
+      const user = await tx.user.update({
         where: { id: record.userId },
         data: {
           emailVerified: true,
-          verificationStatus: "VERIFIED",
         },
       });
 
-      await prisma.passwordResetToken.update({
+      await tx.passwordResetToken.update({
         where: { id: record.id },
         data: { usedAt: new Date() },
       });
 
-      if (session && session.id === updatedUser.id) {
-        await setSessionCookie({
-          id: updatedUser.id,
-          email: updatedUser.email,
-          name: updatedUser.name,
-          role: updatedUser.role,
-          verificationStatus: updatedUser.verificationStatus,
-        });
-      }
+      return user;
+    });
 
-      return NextResponse.json({
-        success: true,
-        message: "Email and identity verified.",
+    if (session && session.id === updatedUser.id) {
+      await setSessionCookie({
+        id: updatedUser.id,
+        email: updatedUser.email,
+        name: updatedUser.name,
+        role: updatedUser.role,
+        verificationStatus: updatedUser.verificationStatus,
       });
     }
 
-    if (!session) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const updatedUser = await prisma.user.update({
-      where: { id: session.id },
-      data: {
-        emailVerified: true,
-        verificationStatus: "VERIFIED",
-      },
-    });
-
-    await setSessionCookie({
-      id: updatedUser.id,
-      email: updatedUser.email,
-      name: updatedUser.name,
-      role: updatedUser.role,
-      verificationStatus: updatedUser.verificationStatus,
-    });
-
     return NextResponse.json({
       success: true,
-      message: "Account verified successfully.",
+      message: "Email address verified successfully.",
     });
   } catch (error) {
     console.error("POST /api/auth/verify-email error:", error);
@@ -82,4 +91,3 @@ export async function POST(request: NextRequest) {
     );
   }
 }
-

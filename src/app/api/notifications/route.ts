@@ -1,51 +1,119 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getSessionFromCookies } from "@/lib/auth";
+import {
+  getFallbackNotifications,
+  markFallbackNotificationRead,
+} from "@/lib/bid-store";
 
-export async function GET(request: NextRequest) {
+export async function GET() {
   try {
     const session = await getSessionFromCookies();
-    const { searchParams } = new URL(request.url);
-    const userId = searchParams.get("userId") || session?.id || "user-3";
+    if (!session) {
+      return NextResponse.json(
+        { error: "Unauthorized", notifications: [], unreadCount: 0 },
+        { status: 401 }
+      );
+    }
 
-    const notifications = await prisma.notification.findMany({
-      where: { userId },
-      orderBy: { createdAt: "desc" },
-      take: 30,
-    });
+    const fallbackList = getFallbackNotifications(session.id);
+    let dbNotifications: Array<{
+      id: string;
+      userId: string;
+      title: string;
+      message: string;
+      body: string;
+      type: string;
+      link: string | null;
+      listingId?: string | null;
+      bidId?: string | null;
+      targetRate?: number | null;
+      isRead: boolean;
+      read: boolean;
+      createdAt: string;
+    }> = [];
+
+    try {
+      const notifications = await prisma.notification.findMany({
+        where: { userId: session.id },
+        orderBy: { createdAt: "desc" },
+        take: 30,
+      });
+      dbNotifications = notifications.map((n) => ({
+        ...n,
+        body: n.message,
+        read: n.isRead,
+        createdAt: n.createdAt.toISOString(),
+      }));
+    } catch {
+      // Fallback notifications still served
+    }
+
+    const mergedMap = new Map<string, (typeof dbNotifications)[number]>();
+    for (const n of fallbackList) {
+      mergedMap.set(n.id, {
+        ...n,
+        body: n.body || n.message,
+        link: n.link ?? null,
+        read: n.isRead,
+      });
+    }
+    for (const n of dbNotifications) {
+      mergedMap.set(n.id, n);
+    }
+
+    const merged = Array.from(mergedMap.values())
+      .sort(
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      )
+      .slice(0, 30);
 
     return NextResponse.json({
-      notifications: notifications.map((n) => ({
-        ...n,
-        createdAt: n.createdAt.toISOString(),
-      })),
-      unreadCount: notifications.filter((n) => !n.isRead).length,
+      notifications: merged,
+      unreadCount: merged.filter((n) => !n.isRead).length,
     });
   } catch (error) {
     console.error("GET /api/notifications error:", error);
-    return NextResponse.json({ notifications: [], unreadCount: 0 });
+    return NextResponse.json(
+      { error: "Failed to load notifications", notifications: [], unreadCount: 0 },
+      { status: 500 }
+    );
   }
 }
 
 export async function PATCH(request: NextRequest) {
   try {
     const session = await getSessionFromCookies();
-    const body = await request.json();
-    const userId = session?.id || body.userId || "user-3";
+    if (!session) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
 
-    if (body.markAllRead) {
-      await prisma.notification.updateMany({
-        where: { userId, isRead: false },
-        data: { isRead: true },
-      });
+    const body = await request.json();
+
+    if (body.markAllRead || body.markAll) {
+      markFallbackNotificationRead(session.id);
+      try {
+        await prisma.notification.updateMany({
+          where: { userId: session.id, isRead: false },
+          data: { isRead: true },
+        });
+      } catch {
+        // Fallback already updated
+      }
       return NextResponse.json({ success: true });
     }
 
-    if (body.notificationId) {
-      await prisma.notification.update({
-        where: { id: body.notificationId },
-        data: { isRead: true },
-      });
+    if (typeof body.notificationId === "string" && body.notificationId) {
+      markFallbackNotificationRead(session.id, body.notificationId);
+      try {
+        await prisma.notification.updateMany({
+          where: { id: body.notificationId, userId: session.id },
+          data: { isRead: true },
+        });
+      } catch {
+        // Fallback already updated
+      }
       return NextResponse.json({ success: true });
     }
 
@@ -58,4 +126,3 @@ export async function PATCH(request: NextRequest) {
     );
   }
 }
-

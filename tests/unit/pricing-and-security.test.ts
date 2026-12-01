@@ -14,7 +14,10 @@ import {
   signSessionToken,
   verifySessionToken,
   checkRateLimit,
+  generateSecureToken,
+  hashToken,
 } from "@/lib/auth";
+import { detectSafeImageType } from "@/lib/image-validation";
 
 describe("Rento 2.0 — Pricing, Date Conflict & Cancellation Engine", () => {
   it("calculates rental days accurately with minimum 1 day", () => {
@@ -157,5 +160,28 @@ describe("Rento 2.0 — Security, Auth & Razorpay HMAC Verification", () => {
       .digest("hex");
 
     expect(expectedSig).toHaveLength(64);
+  });
+
+  it("generates cryptographically strong tokens and SHA-256 hashes them", () => {
+    const t1 = generateSecureToken(32);
+    const t2 = generateSecureToken(32);
+    expect(t1).toHaveLength(64);
+    expect(t1).not.toBe(t2);
+    const h1 = hashToken(t1);
+    expect(h1).toHaveLength(64);
+    expect(h1).not.toBe(t1);
+    expect(hashToken(t1)).toBe(h1);
+  });
+
+  it("validates image magic bytes and rejects spoofed HTML/SVG uploads", () => {
+    const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+    const jpgHeader = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
+    const htmlPayload = Buffer.from("<html><script>alert(1)</script></html>", "utf8");
+    const svgPayload = Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'><script/></svg>", "utf8");
+
+    expect(detectSafeImageType(pngHeader)).toEqual({ ext: "png", mime: "image/png" });
+    expect(detectSafeImageType(jpgHeader)).toEqual({ ext: "jpg", mime: "image/jpeg" });
+    expect(detectSafeImageType(htmlPayload)).toBeNull();
+    expect(detectSafeImageType(svgPayload)).toBeNull();
   });
 });

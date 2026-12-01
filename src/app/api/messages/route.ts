@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { getSessionFromCookies } from "@/lib/auth";
+import {
+  getSessionFromCookies,
+  checkRateLimit,
+  getClientIp,
+} from "@/lib/auth";
 
 const sendMessageSchema = z.object({
   receiverId: z.string().min(1, "Recipient is required"),
@@ -54,8 +58,10 @@ export async function GET(request: NextRequest) {
           },
         },
       },
-      orderBy: { createdAt: "asc" },
+      orderBy: { createdAt: "desc" },
+      take: 200,
     });
+    allUserMessages.reverse();
 
     // Build thread list grouped by peer user
     const threadMap = new Map<
@@ -165,6 +171,15 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: "Please sign in to send messages." },
         { status: 401 }
+      );
+    }
+
+    const ip = getClientIp(request);
+    const rate = checkRateLimit(`message:${session.id}:${ip}`, 30, 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: "Too many messages sent. Please wait a moment." },
+        { status: 429 }
       );
     }
 

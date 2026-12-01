@@ -35,9 +35,6 @@ export function SceneCanvas({
   const [dpr, setDpr] = useState<[number, number]>([1, 2]);
 
   useEffect(() => {
-    setMounted(true);
-    setWebglOk(detectWebGLSupport());
-
     const mqMobile = window.matchMedia("(max-width: 767px)");
     const mqReduced = window.matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -47,7 +44,12 @@ export function SceneCanvas({
       setReducedMotion(mqReduced.matches);
       setDpr(mobile ? [1, 1.35] : [1, 2]);
     };
-    syncMedia();
+
+    const rafId = window.requestAnimationFrame(() => {
+      setMounted(true);
+      setWebglOk(detectWebGLSupport());
+      syncMedia();
+    });
 
     mqMobile.addEventListener("change", syncMedia);
     mqReduced.addEventListener("change", syncMedia);
@@ -65,15 +67,12 @@ export function SceneCanvas({
     }
 
     return () => {
+      window.cancelAnimationFrame(rafId);
       mqMobile.removeEventListener("change", syncMedia);
       mqReduced.removeEventListener("change", syncMedia);
       observer?.disconnect();
     };
   }, []);
-
-  if (!mounted || !webglOk) {
-    return <div className={`relative w-full h-full ${className}`}>{fallback}</div>;
-  }
 
   const activeLoop: "always" | "demand" | "never" = !inView
     ? "never"
@@ -88,28 +87,32 @@ export function SceneCanvas({
       aria-label={ariaLabel}
       className={`relative w-full h-full select-none ${className}`}
     >
-      <CanvasErrorBoundary fallback={fallback} onError={() => setWebglOk(false)}>
-        <ModelLoader label={loaderLabel} />
-        <Canvas
-          dpr={dpr}
-          frameloop={activeLoop}
-          camera={{ position: cameraPosition, fov, near: 0.1, far: 40 }}
-          gl={{
-            antialias: !isMobile,
-            alpha: true,
-            powerPreference: isMobile ? "default" : "high-performance",
-          }}
-          style={{ width: "100%", height: "100%", display: "block" }}
-        >
-          <PerformanceMonitor
-            onDecline={() => setDpr([1, 1])}
-            onIncline={() => setDpr(isMobile ? [1, 1.35] : [1, 2])}
-            flipflops={2}
-            onFallback={() => setDpr([1, 1])}
-          />
-          <Suspense fallback={null}>{children}</Suspense>
-        </Canvas>
-      </CanvasErrorBoundary>
+      {!mounted || !webglOk ? (
+        fallback
+      ) : (
+        <CanvasErrorBoundary fallback={fallback} onError={() => setWebglOk(false)}>
+          <ModelLoader label={loaderLabel} />
+          <Canvas
+            dpr={dpr}
+            frameloop={activeLoop}
+            camera={{ position: cameraPosition, fov, near: 0.1, far: 40 }}
+            gl={{
+              antialias: !isMobile,
+              alpha: true,
+              powerPreference: isMobile ? "default" : "high-performance",
+            }}
+            style={{ width: "100%", height: "100%", display: "block" }}
+          >
+            <PerformanceMonitor
+              onDecline={() => setDpr([1, 1])}
+              onIncline={() => setDpr(isMobile ? [1, 1.35] : [1, 2])}
+              flipflops={2}
+              onFallback={() => setDpr([1, 1])}
+            />
+            <Suspense fallback={null}>{children}</Suspense>
+          </Canvas>
+        </CanvasErrorBoundary>
+      )}
     </div>
   );
 }

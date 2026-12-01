@@ -21,6 +21,7 @@ import { Badge } from "@/components/ui/badge";
 import { Modal } from "@/components/ui/modal";
 import { WishlistButton } from "@/components/wishlist-button";
 import { ListingCard } from "@/components/listing-card";
+import { ListingBidPanel } from "@/components/bidding/listing-bid-panel";
 import type { Listing, Review } from "@/lib/types";
 import {
   MapPin,
@@ -686,138 +687,16 @@ export default function ListingPage() {
             </div>
           </div>
 
-          {/* RIGHT 5 COLUMNS: Sticky Escrow Booking Calculator */}
+          {/* RIGHT 5 COLUMNS: Sticky Escrow Booking & Bidding Calculator */}
           <div className="lg:col-span-5">
-            <div className="sticky top-24 bg-card border border-border rounded-2xl p-6 shadow-lg space-y-6">
-              <div className="flex items-baseline justify-between pb-4 border-b border-border">
-                <div>
-                  <span className="text-3xl font-extrabold font-display text-foreground tabular-nums">
-                    {formatCurrency(listing.pricePerDay)}
-                  </span>
-                  <span className="text-sm text-muted-foreground"> / day</span>
-                </div>
-                <span className="text-xs font-mono text-success font-semibold">
-                  10% OFF 7+ DAYS
-                </span>
-              </div>
-
-              {/* Date Inputs */}
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <Label htmlFor="start" className="text-xs font-semibold">
-                    Start Date
-                  </Label>
-                  <Input
-                    id="start"
-                    type="date"
-                    value={startDate}
-                    onChange={(e) => setStartDate(e.target.value)}
-                    min={new Date().toISOString().split("T")[0]}
-                    className="font-mono text-xs"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="end" className="text-xs font-semibold">
-                    End Date
-                  </Label>
-                  <Input
-                    id="end"
-                    type="date"
-                    value={endDate}
-                    onChange={(e) => setEndDate(e.target.value)}
-                    min={startDate || new Date().toISOString().split("T")[0]}
-                    className="font-mono text-xs"
-                  />
-                </div>
-              </div>
-
-              {/* Conflict Warning */}
-              {conflictDetected && (
-                <div className="p-3.5 rounded-xl bg-destructive/10 border border-destructive/30 flex items-start gap-2.5 text-xs text-destructive">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <div>
-                    <p className="font-bold">Selected dates overlap with an existing booking</p>
-                    <p className="mt-0.5">
-                      Please choose open dates on the availability calendar.
-                    </p>
-                  </div>
-                </div>
-              )}
-
-              {/* Server-Grade Financial Ledger */}
-              {financials && !conflictDetected ? (
-                <div className="bg-muted/60 rounded-xl border border-border p-4 space-y-2.5 text-xs">
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">
-                      {formatCurrency(listing.pricePerDay)} × {financials.totalDays}{" "}
-                      {financials.totalDays === 1 ? "day" : "days"}
-                    </span>
-                    <span className="font-mono font-semibold text-foreground tabular-nums">
-                      {formatCurrency(financials.subtotal)}
-                    </span>
-                  </div>
-
-                  {financials.discountAmount > 0 && (
-                    <div className="flex justify-between text-success font-medium">
-                      <span>Multi-day duration discount</span>
-                      <span className="font-mono tabular-nums">
-                        −{formatCurrency(financials.discountAmount)}
-                      </span>
-                    </div>
-                  )}
-
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">
-                      Escrow &amp; platform protection (5%)
-                    </span>
-                    <span className="font-mono text-foreground tabular-nums">
-                      {formatCurrency(financials.serviceFee)}
-                    </span>
-                  </div>
-
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">
-                      Refundable security deposit
-                    </span>
-                    <span className="font-mono font-semibold text-foreground tabular-nums">
-                      {formatCurrency(financials.depositAmount)}
-                    </span>
-                  </div>
-
-                  <div className="pt-2.5 border-t border-border flex justify-between items-baseline text-sm font-bold text-foreground">
-                    <span>Total Escrow Authorization</span>
-                    <span className="text-lg font-display font-extrabold text-primary tabular-nums">
-                      {formatCurrency(financials.totalAmount)}
-                    </span>
-                  </div>
-                </div>
-              ) : (
-                <div className="p-4 bg-muted/50 rounded-xl border border-border/70 flex items-start gap-3 text-xs">
-                  <Lock className="w-4 h-4 text-primary shrink-0 mt-0.5" />
-                  <div>
-                    <p className="font-semibold text-foreground">
-                      Refundable Escrow Deposit: {formatCurrency(listing.deposit ?? listing.securityDeposit ?? 0)}
-                    </p>
-                    <p className="text-muted-foreground mt-0.5">
-                      Select your pickup and return dates above to calculate your itemized
-                      rental total.
-                    </p>
-                  </div>
-                </div>
-              )}
-
-              <Button
-                className="w-full h-12 text-base font-bold"
-                onClick={handleRequestBook}
-                disabled={!startDate || !endDate || conflictDetected}
-              >
-                Request to Book
-              </Button>
-
-              <p className="text-[11px] text-center text-muted-foreground">
-                Protected by Rento Escrow • 100% refund if owner declines request
-              </p>
-            </div>
+            <ListingBidPanel
+              listing={listing}
+              startDate={startDate}
+              endDate={endDate}
+              onStartDateChange={setStartDate}
+              onEndDateChange={setEndDate}
+              onInstantBook={handleRequestBook}
+            />
           </div>
         </div>
 

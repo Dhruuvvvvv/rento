@@ -11,7 +11,12 @@ export function detectWebGLSupport(): boolean {
       canvas.getContext("webgl2") ||
       canvas.getContext("webgl") ||
       canvas.getContext("experimental-webgl");
-    return Boolean(gl);
+    if (!gl) return false;
+    if ("getExtension" in gl) {
+      const loseCtx = (gl as WebGLRenderingContext).getExtension("WEBGL_lose_context");
+      loseCtx?.loseContext();
+    }
+    return true;
   } catch {
     return false;
   }

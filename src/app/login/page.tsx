@@ -8,16 +8,17 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import Link from "next/link";
-import { Package, ShieldCheck, Sparkles, Lock, Loader2 } from "lucide-react";
+import { Package, ShieldCheck, Lock, Loader2 } from "lucide-react";
 
 const OAUTH_ERROR_MESSAGES: Record<string, string> = {
   google_not_configured:
-    "Google Sign-In is not configured on this server yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in your environment variables.",
+    "Google Sign-In is not configured on this server yet.",
   google_cancelled: "Google sign-in was cancelled.",
   google_state_expired: "Google sign-in session expired. Please try again.",
   google_state_mismatch: "Security verification failed. Please try signing in again.",
   google_token_failed: "Could not complete Google authentication. Please try again.",
   google_profile_failed: "Could not retrieve your Google profile. Please try again.",
+  google_profile_incomplete: "Your Google account must have a verified email address.",
   account_suspended: "This account has been suspended by platform moderation.",
   google_server_error: "Something went wrong during Google sign-in. Please try again.",
 };
@@ -93,32 +94,6 @@ function LoginPageContent() {
     }
   };
 
-  const quickLogin = async (
-    demoEmail: string,
-    roleLabel: string,
-    redirectPath: string
-  ) => {
-    setError("");
-    setIsSubmitting(true);
-    const result = await loginWithServer(demoEmail, "password123");
-    setIsSubmitting(false);
-
-    if (result.ok) {
-      toast({
-        title: `Signed in as ${roleLabel}`,
-        description: `Active session: ${demoEmail}`,
-        variant: "success",
-      });
-      router.push(
-        nextPath && nextPath.startsWith("/") && !nextPath.startsWith("//")
-          ? nextPath
-          : redirectPath
-      );
-    } else {
-      setError(result.error || "Unable to sign in with demo account");
-    }
-  };
-
   const googleHref = nextPath
     ? `/api/auth/google?next=${encodeURIComponent(nextPath)}`
     : "/api/auth/google";
@@ -145,7 +120,10 @@ function LoginPageContent() {
 
         <div className="bg-card border border-border shadow-md rounded-2xl p-6 sm:p-8 space-y-5">
           {error && (
-            <div className="p-3 text-xs font-medium text-destructive bg-destructive/10 border border-destructive/20 rounded-lg">
+            <div
+              role="alert"
+              className="p-3 text-xs font-medium text-destructive bg-destructive/10 border border-destructive/20 rounded-lg"
+            >
               {error}
             </div>
           )}
@@ -176,10 +154,12 @@ function LoginPageContent() {
               <Input
                 id="email"
                 type="email"
+                autoComplete="email"
                 placeholder="you@example.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 disabled={isSubmitting}
+                required
               />
             </div>
 
@@ -196,10 +176,12 @@ function LoginPageContent() {
               <Input
                 id="password"
                 type="password"
+                autoComplete="current-password"
                 placeholder="••••••••"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 disabled={isSubmitting}
+                required
               />
             </div>
 
@@ -216,54 +198,6 @@ function LoginPageContent() {
               {isSubmitting ? "Signing in..." : "Login"}
             </Button>
           </form>
-
-          {/* Instant Role Evaluation Bar */}
-          <div className="pt-4 border-t border-border space-y-3">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-mono uppercase tracking-wider text-muted-foreground flex items-center gap-1">
-                <Sparkles className="w-3.5 h-3.5 text-primary" />
-                Instant Demo Accounts
-              </span>
-              <span className="text-[11px] text-muted-foreground font-mono">
-                pw: password123
-              </span>
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={isSubmitting}
-                onClick={() =>
-                  quickLogin("sneha@example.com", "Verified Renter", "/browse")
-                }
-              >
-                Renter
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={isSubmitting}
-                onClick={() =>
-                  quickLogin("arjun@example.com", "Gear Owner", "/owner")
-                }
-              >
-                Owner
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={isSubmitting}
-                onClick={() =>
-                  quickLogin("admin@rento.com", "Platform Admin", "/admin")
-                }
-              >
-                Admin
-              </Button>
-            </div>
-          </div>
 
           <p className="text-center text-xs text-muted-foreground pt-1">
             Don&apos;t have an account?{" "}

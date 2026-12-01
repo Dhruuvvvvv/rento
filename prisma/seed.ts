@@ -13,9 +13,15 @@ import {
   mockReports,
   mockDisputes,
   mockOwnerPayouts,
+  mockBids,
 } from "../src/lib/mock-data";
 
 async function main() {
+  if (process.env.NODE_ENV === "production" && process.env.ALLOW_PROD_SEED !== "true") {
+    throw new Error(
+      "Refusing to run demo seed script in production. Set ALLOW_PROD_SEED=true only if explicitly intended."
+    );
+  }
   console.log("Seeding Rento 2.0 PostgreSQL database...");
 
   const defaultPasswordHash = await bcrypt.hash("password123", 12);
@@ -412,6 +418,36 @@ async function main() {
         referenceId: pay.referenceId,
         paidAt: pay.paidAt ? new Date(pay.paidAt) : null,
         createdAt: new Date(pay.createdAt),
+      },
+    });
+  }
+
+  // Seed competing marketplace bids
+  for (const bid of mockBids) {
+    await prisma.bid.upsert({
+      where: { id: bid.id },
+      update: {
+        proposedDailyRate: bid.proposedDailyRate,
+        ownerTargetRate: bid.ownerTargetRate ?? null,
+        ownerMessage: bid.ownerMessage ?? null,
+        status: bid.status,
+        compositeScore: bid.compositeScore,
+      },
+      create: {
+        id: bid.id,
+        listingId: bid.listingId,
+        renterId: bid.renterId,
+        startDate: new Date(bid.startDate),
+        endDate: new Date(bid.endDate),
+        proposedDailyRate: bid.proposedDailyRate,
+        eventualDailyRate: bid.eventualDailyRate ?? null,
+        ownerTargetRate: bid.ownerTargetRate ?? null,
+        renterNote: bid.renterNote ?? null,
+        ownerMessage: bid.ownerMessage ?? null,
+        status: bid.status,
+        compositeScore: bid.compositeScore,
+        expiresAt: bid.expiresAt ? new Date(bid.expiresAt) : null,
+        createdAt: new Date(bid.createdAt),
       },
     });
   }

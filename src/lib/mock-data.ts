@@ -10,6 +10,7 @@ import {
   Report,
   Dispute,
   OwnerPayout,
+  Bid,
 } from "./types";
 
 // ─── Users ────────────────────────────────────────────────────────────────────
@@ -1088,6 +1089,79 @@ export const mockOwnerPayouts: OwnerPayout[] = [
 
 export const mockPayouts = mockOwnerPayouts;
 
+// ─── Seeded Competing Bids (Indian Marketplace) ───────────────────────────────
+
+export const mockBids: Bid[] = [
+  {
+    id: "bid-seed-1",
+    listingId: "listing-1",
+    renterId: "user-3",
+    startDate: "2026-12-12T00:00:00.000Z",
+    endDate: "2026-12-15T00:00:00.000Z",
+    proposedDailyRate: 760,
+    eventualDailyRate: null,
+    ownerTargetRate: null,
+    renterNote: "Shooting a 3-day college documentary in Patiala. Have used Canon DSLRs before and can pick up from Model Town.",
+    ownerMessage: null,
+    status: "PENDING",
+    compositeScore: 86.2,
+    expiresAt: "2026-12-10T18:00:00.000Z",
+    createdAt: "2026-12-01T08:30:00.000Z",
+    updatedAt: "2026-12-01T08:30:00.000Z",
+  },
+  {
+    id: "bid-seed-2",
+    listingId: "listing-1",
+    renterId: "user-5",
+    startDate: "2026-12-12T00:00:00.000Z",
+    endDate: "2026-12-15T00:00:00.000Z",
+    proposedDailyRate: 820,
+    eventualDailyRate: null,
+    ownerTargetRate: null,
+    renterNote: "Need the kit for a weekend indie brand shoot in Mohali. Offering ₹20 above base to lock dates early.",
+    ownerMessage: null,
+    status: "PENDING",
+    compositeScore: 79.8,
+    expiresAt: "2026-12-10T18:00:00.000Z",
+    createdAt: "2026-12-01T09:15:00.000Z",
+    updatedAt: "2026-12-01T09:15:00.000Z",
+  },
+  {
+    id: "bid-seed-3",
+    listingId: "listing-1",
+    renterId: "user-4",
+    startDate: "2026-12-13T00:00:00.000Z",
+    endDate: "2026-12-16T00:00:00.000Z",
+    proposedDailyRate: 700,
+    eventualDailyRate: null,
+    ownerTargetRate: 780,
+    renterNote: "Covering an acoustic evening in Chandigarh. Flexible with handover timing.",
+    ownerMessage: "Another verified renter bid ₹760/day — can you match ₹780/day?",
+    status: "COUNTERED",
+    compositeScore: 84.8,
+    expiresAt: "2026-12-11T18:00:00.000Z",
+    createdAt: "2026-12-01T07:45:00.000Z",
+    updatedAt: "2026-12-01T10:00:00.000Z",
+  },
+  {
+    id: "bid-seed-4",
+    listingId: "listing-2",
+    renterId: "user-3",
+    startDate: "2026-12-18T00:00:00.000Z",
+    endDate: "2026-12-21T00:00:00.000Z",
+    proposedDailyRate: 1120,
+    eventualDailyRate: null,
+    ownerTargetRate: null,
+    renterNote: "4K interview shoot in Sector 17. Will return batteries fully charged.",
+    ownerMessage: null,
+    status: "PENDING",
+    compositeScore: 85.4,
+    expiresAt: "2026-12-16T18:00:00.000Z",
+    createdAt: "2026-12-01T11:00:00.000Z",
+    updatedAt: "2026-12-01T11:00:00.000Z",
+  },
+];
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 export function getListingById(id: string): Listing | undefined {
@@ -1095,6 +1169,10 @@ export function getListingById(id: string): Listing | undefined {
   if (listing) {
     return {
       ...listing,
+      allowBidding: listing.allowBidding ?? true,
+      minBidDailyRate:
+        listing.minBidDailyRate ?? Math.round(listing.pricePerDay * 0.7),
+      basePrice: listing.pricePerDay,
       owner: mockUsers.find((u) => u.id === listing.ownerId),
     };
   }

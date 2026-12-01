@@ -1,25 +1,43 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { getSessionFromCookies } from "@/lib/auth";
 
-export async function GET(request: NextRequest) {
+const toggleWishlistSchema = z.object({
+  listingId: z.string().min(1, "listingId is required"),
+});
+
+const SAFE_OWNER_SELECT = {
+  id: true,
+  name: true,
+  rating: true,
+  totalReviews: true,
+  verificationStatus: true,
+  avatarUrl: true,
+  city: true,
+} as const;
+
+export async function GET() {
   try {
     const session = await getSessionFromCookies();
-    const { searchParams } = new URL(request.url);
-    const userId = searchParams.get("userId") || session?.id;
-
-    if (!userId) {
-      return NextResponse.json({ items: [], listingIds: [] });
+    if (!session) {
+      return NextResponse.json(
+        { error: "Unauthorized", listings: [], listingIds: [] },
+        { status: 401 }
+      );
     }
 
     const wishlists = await prisma.wishlist.findMany({
-      where: { userId },
+      where: { userId: session.id },
       include: {
         listing: {
-          include: { owner: true },
+          include: {
+            owner: { select: SAFE_OWNER_SELECT },
+          },
         },
       },
       orderBy: { createdAt: "desc" },
+      take: 100,
     });
 
     return NextResponse.json({
@@ -31,23 +49,36 @@ export async function GET(request: NextRequest) {
     });
   } catch (error) {
     console.error("GET /api/wishlist error:", error);
-    return NextResponse.json({ items: [], listingIds: [] });
+    return NextResponse.json(
+      { error: "Failed to load wishlist", listings: [], listingIds: [] },
+      { status: 500 }
+    );
   }
 }
 
 export async function POST(request: NextRequest) {
   try {
     const session = await getSessionFromCookies();
-    const body = await request.json();
-    const userId = session?.id || body.userId;
-    const listingId = body.listingId as string;
+    if (!session) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
 
-    if (!userId || !listingId) {
+    const body = await request.json();
+    if (body.clearAll === true) {
+      await prisma.wishlist.deleteMany({ where: { userId: session.id } });
+      return NextResponse.json({ cleared: true, listingIds: [] });
+    }
+
+    const parsed = toggleWishlistSchema.safeParse(body);
+    if (!parsed.success) {
       return NextResponse.json(
-        { error: "userId and listingId required" },
+        { error: "listingId is required" },
         { status: 400 }
       );
     }
+
+    const userId = session.id;
+    const { listingId } = parsed.data;
 
     const existing = await prisma.wishlist.findUnique({
       where: {
@@ -72,4 +103,3 @@ export async function POST(request: NextRequest) {
     );
   }
 }
-

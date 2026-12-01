@@ -10,12 +10,13 @@ import { KeyRound, CheckCircle2, ArrowLeft } from "lucide-react";
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
   const [submitted, setSubmitted] = useState(false);
-  const [devResetToken, setDevResetToken] = useState<string | null>(null);
+  const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email) return;
+    setError("");
     setLoading(true);
     try {
       const res = await fetch("/api/auth/forgot-password", {
@@ -23,15 +24,16 @@ export default function ForgotPasswordPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email }),
       });
-      const data = await res.json();
-      if (data?.devResetToken) {
-        setDevResetToken(data.devResetToken);
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error || "Unable to process password reset request.");
+        return;
       }
+      setSubmitted(true);
     } catch {
-      // Ignore
+      setError("Network error. Please try again.");
     } finally {
       setLoading(false);
-      setSubmitted(true);
     }
   };
 
@@ -42,7 +44,7 @@ export default function ForgotPasswordPage() {
           href="/login"
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground"
         >
-          <ArrowLeft className="w-3.5 h-3.5" />
+          <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
           Back to Login
         </Link>
 
@@ -50,16 +52,25 @@ export default function ForgotPasswordPage() {
           <>
             <div className="space-y-2">
               <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
-                <KeyRound className="w-5 h-5" />
+                <KeyRound className="w-5 h-5" aria-hidden="true" />
               </div>
               <h1 className="text-2xl font-extrabold font-display text-foreground">
                 Reset Your Password
               </h1>
               <p className="text-xs text-muted-foreground leading-relaxed">
                 Enter the email address associated with your Rento account and we&apos;ll
-                generate a one-time password recovery link.
+                send a one-time password recovery link to your inbox.
               </p>
             </div>
+
+            {error && (
+              <div
+                role="alert"
+                className="p-3 rounded-lg bg-destructive/10 text-destructive text-xs font-medium"
+              >
+                {error}
+              </div>
+            )}
 
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="space-y-1.5">
@@ -67,51 +78,36 @@ export default function ForgotPasswordPage() {
                 <Input
                   id="reset-email"
                   type="email"
+                  autoComplete="email"
                   required
-                  placeholder="sneha@example.com"
+                  placeholder="you@example.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                 />
               </div>
               <Button type="submit" disabled={loading} className="w-full h-11 font-bold">
-                {loading ? "Generating Recovery Link..." : "Send Recovery Link"}
+                {loading ? "Sending Recovery Link..." : "Send Recovery Link"}
               </Button>
             </form>
           </>
         ) : (
           <div className="space-y-4 text-center py-4">
             <div className="w-12 h-12 rounded-full bg-success/15 text-success flex items-center justify-center mx-auto">
-              <CheckCircle2 className="w-6 h-6" />
+              <CheckCircle2 className="w-6 h-6" aria-hidden="true" />
             </div>
             <h2 className="text-xl font-bold font-display text-foreground">
-              Recovery Instructions Dispatched
+              Check Your Inbox
             </h2>
             <p className="text-xs text-muted-foreground leading-relaxed">
               If an account exists for <strong className="text-foreground">{email}</strong>,
-              a password reset token has been generated.
+              password recovery instructions have been dispatched.
             </p>
-            {devResetToken && (
-              <div className="p-3 rounded-xl bg-muted border border-border text-left space-y-2">
-                <p className="text-[11px] font-mono uppercase text-primary font-bold">
-                  Development Mode Direct Reset Link:
-                </p>
-                <Link
-                  href={`/reset-password?token=${encodeURIComponent(devResetToken)}`}
-                  className="block text-xs font-mono text-primary underline break-all"
-                >
-                  /reset-password?token={devResetToken.slice(0, 24)}...
-                </Link>
-              </div>
-            )}
-            <Link href="/reset-password">
-              <Button variant="outline" className="w-full mt-2">
-                Proceed to Password Reset Form
-              </Button>
-            </Link>
+            <Button asChild variant="outline" className="w-full mt-2">
+              <Link href="/reset-password">Enter Recovery Token</Link>
+            </Button>
           </div>
         )}
       </div>
     </div>
   );
 }
-

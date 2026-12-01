@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useCallback } from "react";
+import React, { createContext, useContext, useState, useCallback, useMemo } from "react";
 import { CheckCircle2, AlertCircle, Info, X } from "lucide-react";
 
 export type ToastVariant = "success" | "error" | "info";
@@ -37,8 +37,10 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     [dismissToast]
   );
 
+  const value = useMemo(() => ({ toast, dismissToast }), [toast, dismissToast]);
+
   return (
-    <ToastContext.Provider value={{ toast, dismissToast }}>
+    <ToastContext.Provider value={value}>
       {children}
       <div
         aria-live="polite"
@@ -47,10 +49,12 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         {toasts.map((t) => (
           <div
             key={t.id}
+            role={t.variant === "error" ? "alert" : "status"}
+            aria-live={t.variant === "error" ? "assertive" : "polite"}
             style={{
               transition: "transform 220ms var(--ease-out), opacity 220ms var(--ease-out)",
             }}
-            className="pointer-events-auto flex items-start gap-3 rounded-xl border border-border bg-card p-4 shadow-lg text-card-foreground animate-in fade-in slide-in-from-bottom-2"
+            className="pointer-events-auto flex items-start gap-3 rounded-xl border border-border bg-card p-4 shadow-lg text-card-foreground animate-fade-in"
           >
             {t.variant === "success" && (
               <CheckCircle2 className="w-5 h-5 text-success shrink-0 mt-0.5" />
@@ -72,6 +76,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
               )}
             </div>
             <button
+              type="button"
               onClick={() => dismissToast(t.id)}
               aria-label="Close notification"
               className="text-muted-foreground hover:text-foreground p-1 rounded-md transition-colors cursor-pointer"
@@ -95,4 +100,3 @@ export function useToast() {
   }
   return ctx;
 }
-

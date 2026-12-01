@@ -2,27 +2,37 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
+import { getSessionFromCookies } from "@/lib/auth";
+import { getFallbackBookingById, markFallbackBookingPaid } from "@/lib/bid-store";
 
 const verifySchema = z.object({
   bookingId: z.string().min(1),
   razorpay_order_id: z.string().min(1),
   razorpay_payment_id: z.string().min(1),
   razorpay_signature: z.string().min(1),
-  method: z.string().optional().default("UPI / Razorpay Checkout"),
+  method: z.string().max(80).optional().default("UPI / Razorpay Checkout"),
 });
 
-const getRazorpaySecret = () =>
-  process.env.RAZORPAY_KEY_SECRET &&
-  process.env.RAZORPAY_KEY_SECRET !== "your_razorpay_key_secret" &&
-  process.env.RAZORPAY_KEY_SECRET !== "your-razorpay-secret"
-    ? process.env.RAZORPAY_KEY_SECRET
-    : "rento_razorpay_test_secret_2026";
+function getVerificationSecret(): string | null {
+  const keySecret = process.env.RAZORPAY_KEY_SECRET || "";
+  if (
+    keySecret.length > 8 &&
+    keySecret !== "your_razorpay_key_secret" &&
+    keySecret !== "your-razorpay-secret"
+  ) {
+    return keySecret;
+  }
+  if (process.env.NODE_ENV === "production") {
+    return null;
+  }
+  return process.env.JWT_SECRET || "dev-only-razorpay-sandbox";
+}
 
 function verifyRazorpaySignature(
   orderId: string,
   paymentId: string,
   signature: string,
-  secret = getRazorpaySecret()
+  secret: string
 ): boolean {
   const expected = crypto
     .createHmac("sha256", secret)
@@ -41,9 +51,21 @@ function verifyRazorpaySignature(
 
 export async function POST(request: NextRequest) {
   try {
+    const session = await getSessionFromCookies();
+    if (!session) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const secret = getVerificationSecret();
+    if (!secret) {
+      return NextResponse.json(
+        { error: "Payment verification is not configured on this server." },
+        { status: 503 }
+      );
+    }
+
     const body = await request.json();
     const parsed = verifySchema.safeParse(body);
-
     if (!parsed.success) {
       return NextResponse.json(
         { error: "Missing payment verification fields." },
@@ -59,15 +81,85 @@ export async function POST(request: NextRequest) {
       method,
     } = parsed.data;
 
+    // Fetch booking & existing payment FIRST to verify ownership and order binding
+    let booking = null;
+    try {
+      booking = await prisma.booking.findFirst({
+        where: {
+          OR: [{ id: bookingId }, { bookingCode: bookingId }],
+        },
+        include: { listing: true, payment: true },
+      });
+    } catch {
+      booking = null;
+    }
+
+    if (!booking) {
+      const fb = getFallbackBookingById(bookingId);
+      if (fb) {
+        if (fb.renterId !== session.id && session.role !== "ADMIN") {
+          return NextResponse.json({ error: "Forbidden." }, { status: 403 });
+        }
+        const validSig = verifyRazorpaySignature(
+          razorpay_order_id,
+          razorpay_payment_id,
+          razorpay_signature,
+          secret
+        );
+        if (!validSig) {
+          return NextResponse.json(
+            { error: "Payment signature verification failed." },
+            { status: 400 }
+          );
+        }
+        const paid = markFallbackBookingPaid(fb.id, {
+          orderId: razorpay_order_id,
+          paymentId: razorpay_payment_id,
+          method,
+        });
+        return NextResponse.json({
+          verified: true,
+          booking: paid,
+          payment: paid?.payment ?? null,
+        });
+      }
+    }
+
+    if (!booking) {
+      return NextResponse.json({ error: "Booking not found." }, { status: 404 });
+    }
+
+    if (booking.renterId !== session.id && session.role !== "ADMIN") {
+      return NextResponse.json(
+        { error: "Forbidden: You cannot verify payment for another user's booking." },
+        { status: 403 }
+      );
+    }
+
+    if (!booking.payment || booking.payment.razorpayOrderId !== razorpay_order_id) {
+      return NextResponse.json(
+        { error: "Order ID does not match this booking's initialized payment." },
+        { status: 400 }
+      );
+    }
+
+    if (booking.payment.status === "COMPLETED") {
+      return NextResponse.json(
+        { error: "Payment has already been verified for this booking." },
+        { status: 409 }
+      );
+    }
+
     const isValidSignature = verifyRazorpaySignature(
       razorpay_order_id,
       razorpay_payment_id,
-      razorpay_signature
+      razorpay_signature,
+      secret
     );
 
     if (!isValidSignature) {
-      await prisma.payment.updateMany({
-        where: { razorpayOrderId: razorpay_order_id },
+      await prisma.payment.update({
+        where: { id: booking.payment.id },
         data: {
           status: "FAILED",
           failureReason: "HMAC-SHA256 signature verification failed",
@@ -81,36 +173,11 @@ export async function POST(request: NextRequest) {
     }
 
     const result = await prisma.$transaction(async (tx) => {
-      const booking = await tx.booking.findFirst({
-        where: {
-          OR: [{ id: bookingId }, { bookingCode: bookingId }],
-        },
-        include: { listing: true },
-      });
-
-      if (!booking) {
-        throw new Error("BOOKING_NOT_FOUND");
-      }
-
-      const payment = await tx.payment.upsert({
-        where: { bookingId: booking.id },
-        update: {
+      const payment = await tx.payment.update({
+        where: { id: booking.payment!.id },
+        data: {
           status: "COMPLETED",
           method,
-          razorpayOrderId: razorpay_order_id,
-          razorpayPaymentId: razorpay_payment_id,
-          razorpaySignature: razorpay_signature,
-          transactionId: `TXN-${booking.bookingCode}`,
-          capturedAt: new Date(),
-        },
-        create: {
-          bookingId: booking.id,
-          amount: booking.totalAmount,
-          currency: "INR",
-          status: "COMPLETED",
-          paymentProvider: "RAZORPAY",
-          method,
-          razorpayOrderId: razorpay_order_id,
           razorpayPaymentId: razorpay_payment_id,
           razorpaySignature: razorpay_signature,
           transactionId: `TXN-${booking.bookingCode}`,
@@ -174,4 +241,3 @@ export async function POST(request: NextRequest) {
     );
   }
 }
-

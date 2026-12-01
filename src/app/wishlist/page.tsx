@@ -1,40 +1,79 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { getWishlist } from "@/lib/wishlist";
-import { mockListings } from "@/lib/mock-data";
+import { useAuth } from "@/contexts/auth-context";
 import { ListingCard } from "@/components/listing-card";
 import { EmptyState3D } from "@/components/3d/EmptyState3D";
-import { Heart, Trash2 } from "lucide-react";
+import { Modal } from "@/components/ui/modal";
+import { Heart, Trash2, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Listing } from "@/lib/types";
 
 export default function WishlistPage() {
+  const { isLoggedIn } = useAuth();
   const [wishlistedItems, setWishlistedItems] = useState<Listing[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
 
-  const loadWishlist = () => {
+  const loadWishlist = useCallback(async () => {
+    setLoading(true);
     try {
-      const ids = getWishlist();
-      const items = mockListings.filter((l) => ids.includes(l.id));
-      setWishlistedItems(items);
-    } catch {
-      if (typeof window !== "undefined") {
-        const ids = JSON.parse(localStorage.getItem("rento_wishlist") || "[]");
-        setWishlistedItems(mockListings.filter((l) => ids.includes(l.id)));
+      if (isLoggedIn) {
+        const res = await fetch("/api/wishlist", { credentials: "include" });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data?.listings)) {
+            setWishlistedItems(data.listings);
+            if (Array.isArray(data.listingIds)) {
+              localStorage.setItem("rento_wishlist", JSON.stringify(data.listingIds));
+            }
+            setLoading(false);
+            return;
+          }
+        }
       }
+
+      // Guest fallback: fetch live catalog and filter by local wishlist IDs
+      const ids = getWishlist();
+      if (ids.length === 0) {
+        setWishlistedItems([]);
+        setLoading(false);
+        return;
+      }
+      const res = await fetch("/api/listings?limit=100");
+      if (res.ok) {
+        const data = await res.json();
+        const all: Listing[] = Array.isArray(data?.listings) ? data.listings : [];
+        setWishlistedItems(all.filter((l) => ids.includes(l.id)));
+      }
+    } catch {
+      // Keep current list on transient failure
+    } finally {
+      setLoading(false);
     }
-  };
+  }, [isLoggedIn]);
 
   useEffect(() => {
-    loadWishlist();
-    const handleWishlistChange = () => loadWishlist();
+    void loadWishlist();
+    const handleWishlistChange = () => void loadWishlist();
     window.addEventListener("wishlist-change", handleWishlistChange);
     return () => window.removeEventListener("wishlist-change", handleWishlistChange);
-  }, []);
+  }, [loadWishlist]);
 
-  const clearAll = () => {
+  const handleConfirmClearAll = async () => {
+    if (isLoggedIn) {
+      await fetch("/api/wishlist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ clearAll: true }),
+      }).catch(() => {});
+    }
     localStorage.setItem("rento_wishlist", "[]");
+    setWishlistedItems([]);
+    setConfirmClearOpen(false);
     window.dispatchEvent(new CustomEvent("wishlist-change"));
   };
 
@@ -54,16 +93,20 @@ export default function WishlistPage() {
             <Button
               variant="outline"
               size="sm"
-              onClick={clearAll}
+              onClick={() => setConfirmClearOpen(true)}
               className="gap-1.5 text-muted-foreground"
             >
-              <Trash2 className="w-3.5 h-3.5" />
+              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
               Clear Saved Items
             </Button>
           )}
         </div>
 
-        {wishlistedItems.length === 0 ? (
+        {loading ? (
+          <div className="flex items-center justify-center py-20 gap-2 text-sm text-muted-foreground">
+            <Loader2 className="w-4 h-4 animate-spin" /> Loading saved items...
+          </div>
+        ) : wishlistedItems.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-20 text-center bg-card rounded-2xl border border-border">
             <EmptyState3D
               categoryKey="cameras"
@@ -77,9 +120,9 @@ export default function WishlistPage() {
               Save cameras, tools, and outdoor gear while browsing so you can compare
               daily rates and book when your project starts.
             </p>
-            <Link href="/browse">
-              <Button>Browse Items</Button>
-            </Link>
+            <Button asChild>
+              <Link href="/browse">Browse Items</Link>
+            </Button>
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -89,6 +132,22 @@ export default function WishlistPage() {
           </div>
         )}
       </div>
+
+      <Modal
+        open={confirmClearOpen}
+        onClose={() => setConfirmClearOpen(false)}
+        title="Clear Saved Wishlist?"
+        description="This will remove all items from your saved collection."
+      >
+        <div className="flex justify-end gap-2 pt-2">
+          <Button variant="outline" onClick={() => setConfirmClearOpen(false)}>
+            Cancel
+          </Button>
+          <Button variant="destructive" onClick={handleConfirmClearAll}>
+            Clear All
+          </Button>
+        </div>
+      </Modal>
     </div>
   );
 }

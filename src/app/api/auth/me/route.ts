@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import {
   getSessionFromCookies,
+  clearSessionCookie,
   hashPassword,
   verifyPassword,
   setSessionCookie,
@@ -28,7 +29,10 @@ export async function GET() {
       },
     });
 
-    if (!user) {
+    if (!user || user.isSuspended) {
+      if (user?.isSuspended) {
+        await clearSessionCookie();
+      }
       return NextResponse.json({ user: null }, { status: 200 });
     }
 
@@ -54,24 +58,24 @@ export async function GET() {
     });
   } catch (error) {
     console.error("GET /api/auth/me error:", error);
-    return NextResponse.json({ user: null }, { status: 200 });
+    return NextResponse.json({ user: null }, { status: 500 });
   }
 }
 
 const updateProfileSchema = z.object({
-  name: z.string().min(2).optional(),
-  phone: z.string().min(10).optional(),
+  name: z.string().min(2).max(100).optional(),
+  phone: z.string().min(10).max(20).optional(),
   bio: z.string().max(500).optional(),
-  city: z.string().optional(),
-  avatarUrl: z.string().optional(),
+  city: z.string().max(100).optional(),
+  avatarUrl: z.string().max(500).optional(),
   role: z.enum(["RENTER", "OWNER"]).optional(),
-  upiId: z.string().optional(),
-  govIdType: z.string().optional(),
+  upiId: z.string().max(100).optional(),
+  govIdType: z.string().max(50).optional(),
   govIdLast4: z.string().max(4).optional(),
   emailNotifications: z.boolean().optional(),
   smsNotifications: z.boolean().optional(),
-  currentPassword: z.string().optional(),
-  newPassword: z.string().min(6).optional(),
+  currentPassword: z.string().max(72).optional(),
+  newPassword: z.string().min(8).max(72).optional(),
   requestVerification: z.boolean().optional(),
 });
 
@@ -95,13 +99,19 @@ export async function PATCH(request: NextRequest) {
     const existingUser = await prisma.user.findUnique({
       where: { id: session.id },
     });
-    if (!existingUser) {
-      return NextResponse.json({ error: "User not found" }, { status: 404 });
+    if (!existingUser || existingUser.isSuspended) {
+      return NextResponse.json({ error: "Account unavailable" }, { status: 403 });
     }
 
     let passwordHashUpdate: string | undefined;
     if (data.newPassword) {
-      if (existingUser.passwordHash && data.currentPassword) {
+      if (existingUser.passwordHash) {
+        if (!data.currentPassword) {
+          return NextResponse.json(
+            { error: "Current password is required to set a new password." },
+            { status: 400 }
+          );
+        }
         const valid = await verifyPassword(
           data.currentPassword,
           existingUser.passwordHash
@@ -128,8 +138,9 @@ export async function PATCH(request: NextRequest) {
           ? { role: data.role }
           : {}),
         ...(passwordHashUpdate ? { passwordHash: passwordHashUpdate } : {}),
-        ...(data.requestVerification
-          ? { verificationStatus: "VERIFIED", emailVerified: true }
+        // KYC verification requests enter PENDING queue for admin review, never auto-VERIFIED
+        ...(data.requestVerification && existingUser.verificationStatus === "UNVERIFIED"
+          ? { verificationStatus: "PENDING" }
           : {}),
       },
       include: { profile: true },
@@ -202,4 +213,3 @@ export async function PATCH(request: NextRequest) {
     );
   }
 }
-

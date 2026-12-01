@@ -57,6 +57,7 @@ function BrowsePageContent() {
   const [startDate, setStartDate] = useState<string>(initialStartDate);
   const [endDate, setEndDate] = useState<string>(initialEndDate);
   const [onlyAvailable, setOnlyAvailable] = useState<boolean>(false);
+  const [onlyNegotiable, setOnlyNegotiable] = useState<boolean>(false);
   const [sortBy, setSortBy] = useState<string>(initialSort);
 
   // View Mode: grid | list | map
@@ -140,6 +141,10 @@ function BrowsePageContent() {
       result = result.filter((l) => l.isAvailable);
     }
 
+    if (onlyNegotiable) {
+      result = result.filter((l) => l.allowBidding !== false);
+    }
+
     if (startDate && endDate) {
       const s = new Date(startDate);
       const e = new Date(endDate);
@@ -193,6 +198,7 @@ function BrowsePageContent() {
     minRating,
     selectedCondition,
     onlyAvailable,
+    onlyNegotiable,
     startDate,
     endDate,
     sortBy,
@@ -480,7 +486,7 @@ function BrowsePageContent() {
                 />
               </div>
 
-              <div className="flex flex-col justify-between">
+              <div className="flex flex-col justify-between gap-2">
                 <label className="inline-flex items-center gap-2 text-xs font-semibold text-foreground cursor-pointer mt-1">
                   <input
                     type="checkbox"
@@ -489,6 +495,15 @@ function BrowsePageContent() {
                     className="rounded border-border accent-primary w-4 h-4"
                   />
                   Instant Available Only
+                </label>
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-foreground cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={onlyNegotiable}
+                    onChange={(e) => setOnlyNegotiable(e.target.checked)}
+                    className="rounded border-border accent-primary w-4 h-4"
+                  />
+                  Negotiable / Accepts Bids
                 </label>
                 {hasActiveFilters && (
                   <Button
@@ -738,23 +753,51 @@ function BrowsePageContent() {
         description="Can't find a specific lens, tool, or kit? Broadcast a request to verified owners in your city."
       >
         <form
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
-            setRequestModalOpen(false);
-            toast({
-              title: "Equipment Request Broadcasted",
-              description: `Verified owners in ${reqCity} have been notified about "${reqTitle}".`,
-              variant: "success",
-            });
-            setReqTitle("");
+            try {
+              const res = await fetch("/api/item-requests", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                credentials: "include",
+                body: JSON.stringify({
+                  title: reqTitle,
+                  category: selectedCategory || "General",
+                  location: reqCity,
+                }),
+              });
+              const data = await res.json().catch(() => ({}));
+              if (!res.ok) {
+                toast({
+                  title: "Request Failed",
+                  description: data.error || "Please sign in to submit an equipment request.",
+                  variant: "error",
+                });
+                return;
+              }
+              setRequestModalOpen(false);
+              toast({
+                title: "Equipment Request Recorded",
+                description: `Verified owners in ${reqCity} can now respond to "${reqTitle}".`,
+                variant: "success",
+              });
+              setReqTitle("");
+            } catch {
+              toast({
+                title: "Network Error",
+                description: "Could not submit request. Please try again.",
+                variant: "error",
+              });
+            }
           }}
           className="space-y-4"
         >
           <div>
-            <label className="text-xs font-semibold text-foreground block mb-1">
+            <label htmlFor="req-title" className="text-xs font-semibold text-foreground block mb-1">
               What equipment do you need?
             </label>
             <Input
+              id="req-title"
               required
               placeholder="e.g., Canon 70-200mm f/2.8 Lens or Sennheiser Wireless Mic"
               value={reqTitle}
@@ -763,20 +806,22 @@ function BrowsePageContent() {
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="text-xs font-semibold text-foreground block mb-1">
+              <label htmlFor="req-city" className="text-xs font-semibold text-foreground block mb-1">
                 City
               </label>
               <Input
+                id="req-city"
                 required
                 value={reqCity}
                 onChange={(e) => setReqCity(e.target.value)}
               />
             </div>
             <div>
-              <label className="text-xs font-semibold text-foreground block mb-1">
+              <label htmlFor="req-budget" className="text-xs font-semibold text-foreground block mb-1">
                 Target Daily Budget (₹)
               </label>
               <Input
+                id="req-budget"
                 type="number"
                 required
                 value={reqBudget}

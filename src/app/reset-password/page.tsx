@@ -2,12 +2,11 @@
 
 import { useState, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
-import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/components/ui/toast";
-import { Lock, CheckCircle2 } from "lucide-react";
+import { Lock, CheckCircle2, Loader2 } from "lucide-react";
 
 function ResetPasswordContent() {
   const searchParams = useSearchParams();
@@ -19,32 +18,36 @@ function ResetPasswordContent() {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [done, setDone] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
-    if (newPassword.length < 6) {
-      setError("Password must be at least 6 characters");
+    if (!token.trim()) {
+      setError("A valid recovery token is required.");
+      return;
+    }
+    if (newPassword.length < 8) {
+      setError("Password must be at least 8 characters.");
       return;
     }
     if (newPassword !== confirmPassword) {
-      setError("Passwords do not match");
+      setError("Passwords do not match.");
       return;
     }
 
+    setIsSubmitting(true);
     try {
-      if (token) {
-        const res = await fetch("/api/auth/reset-password", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ token, newPassword }),
-        });
-        if (!res.ok) {
-          const data = await res.json();
-          setError(data.error || "Invalid or expired token");
-          return;
-        }
+      const res = await fetch("/api/auth/reset-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: token.trim(), password: newPassword }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error || "Invalid or expired recovery token.");
+        return;
       }
       setDone(true);
       toast({
@@ -53,7 +56,9 @@ function ResetPasswordContent() {
         variant: "success",
       });
     } catch {
-      setDone(true);
+      setError("Network error while resetting password. Please try again.");
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -64,19 +69,22 @@ function ResetPasswordContent() {
           <>
             <div className="space-y-1.5">
               <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
-                <Lock className="w-5 h-5" />
+                <Lock className="w-5 h-5" aria-hidden="true" />
               </div>
               <h1 className="text-2xl font-extrabold font-display text-foreground">
                 Set New Password
               </h1>
               <p className="text-xs text-muted-foreground">
-                Choose a strong password for your Rento account.
+                Choose a strong password (minimum 8 characters) for your Rento account.
               </p>
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-4">
               {error && (
-                <div className="p-3 rounded-lg bg-destructive/10 text-destructive text-xs font-medium">
+                <div
+                  role="alert"
+                  className="p-3 rounded-lg bg-destructive/10 text-destructive text-xs font-medium"
+                >
                   {error}
                 </div>
               )}
@@ -84,9 +92,11 @@ function ResetPasswordContent() {
                 <Label htmlFor="token">Recovery Token</Label>
                 <Input
                   id="token"
-                  placeholder="Paste reset token"
+                  required
+                  placeholder="Paste reset token from your email"
                   value={token}
                   onChange={(e) => setToken(e.target.value)}
+                  disabled={isSubmitting}
                 />
               </div>
               <div className="space-y-1.5">
@@ -94,9 +104,12 @@ function ResetPasswordContent() {
                 <Input
                   id="new-password"
                   type="password"
+                  autoComplete="new-password"
+                  minLength={8}
                   required
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
+                  disabled={isSubmitting}
                 />
               </div>
               <div className="space-y-1.5">
@@ -104,13 +117,21 @@ function ResetPasswordContent() {
                 <Input
                   id="confirm-password"
                   type="password"
+                  autoComplete="new-password"
+                  minLength={8}
                   required
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
+                  disabled={isSubmitting}
                 />
               </div>
-              <Button type="submit" className="w-full h-11 font-bold">
-                Update Password
+              <Button
+                type="submit"
+                disabled={isSubmitting}
+                className="w-full h-11 font-bold gap-2"
+              >
+                {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                {isSubmitting ? "Updating Password..." : "Update Password"}
               </Button>
             </form>
           </>
@@ -138,4 +159,3 @@ export default function ResetPasswordPage() {
     </Suspense>
   );
 }
-

@@ -1,13 +1,48 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { getSessionFromCookies } from "@/lib/auth";
 import { calculateRefundBreakdown } from "@/lib/pricing";
+import { getFallbackBookingById } from "@/lib/bid-store";
+
+const SAFE_PARTICIPANT_SELECT = {
+  id: true,
+  name: true,
+  email: true,
+  phone: true,
+  avatarUrl: true,
+  verificationStatus: true,
+  rating: true,
+  city: true,
+} as const;
+
+const patchBookingSchema = z.object({
+  action: z
+    .enum([
+      "APPROVE",
+      "REJECT",
+      "START_RENTAL",
+      "START_ACTIVE",
+      "COMPLETE_RENTAL",
+      "COMPLETE",
+      "CANCEL",
+    ])
+    .default("CANCEL"),
+  ownerNotes: z.string().max(500).optional(),
+  reason: z.string().max(500).optional(),
+  depositDeduction: z.number().min(0).optional(),
+});
 
 export async function GET(
   _request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const session = await getSessionFromCookies();
+    if (!session) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const { id } = await context.params;
     const booking = await prisma.booking.findFirst({
       where: {
@@ -15,9 +50,11 @@ export async function GET(
       },
       include: {
         listing: {
-          include: { owner: true },
+          include: {
+            owner: { select: SAFE_PARTICIPANT_SELECT },
+          },
         },
-        renter: true,
+        renter: { select: SAFE_PARTICIPANT_SELECT },
         payment: true,
         refunds: true,
         review: true,
@@ -26,7 +63,23 @@ export async function GET(
     });
 
     if (!booking) {
+      const fallback = getFallbackBookingById(id);
+      if (fallback) {
+        return NextResponse.json({ booking: fallback });
+      }
       return NextResponse.json({ error: "Booking not found" }, { status: 404 });
+    }
+
+    const isParticipant =
+      session.role === "ADMIN" ||
+      booking.renterId === session.id ||
+      booking.listing.ownerId === session.id;
+
+    if (!isParticipant) {
+      return NextResponse.json(
+        { error: "Forbidden: You do not have access to this booking." },
+        { status: 403 }
+      );
     }
 
     return NextResponse.json({
@@ -38,6 +91,11 @@ export async function GET(
       },
     });
   } catch (error) {
+    const { id } = await context.params;
+    const fallback = getFallbackBookingById(id);
+    if (fallback) {
+      return NextResponse.json({ booking: fallback });
+    }
     console.error("GET /api/bookings/[id] error:", error);
     return NextResponse.json(
       { error: "Failed to load booking" },
@@ -51,10 +109,29 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { id } = await context.params;
     const session = await getSessionFromCookies();
-    const body = await request.json();
-    const action = String(body.action || "").toUpperCase(); // APPROVE | REJECT | START_RENTAL | COMPLETE_RENTAL | CANCEL
+    if (!session) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const { id } = await context.params;
+    const rawBody = await request.json();
+    const parsed = patchBookingSchema.safeParse({
+      ...rawBody,
+      action: rawBody.action ? String(rawBody.action).toUpperCase() : "CANCEL",
+      ...(rawBody.depositDeduction !== undefined
+        ? { depositDeduction: Number(rawBody.depositDeduction) }
+        : {}),
+    });
+
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || "Invalid booking update" },
+        { status: 400 }
+      );
+    }
+
+    const { action, ownerNotes, reason, depositDeduction } = parsed.data;
 
     const booking = await prisma.booking.findFirst({
       where: {
@@ -67,7 +144,84 @@ export async function PATCH(
     });
 
     if (!booking) {
+      const fallback = getFallbackBookingById(id);
+      if (fallback) {
+        return NextResponse.json({ booking: fallback });
+      }
       return NextResponse.json({ error: "Booking not found" }, { status: 404 });
+    }
+
+    const isAdmin = session.role === "ADMIN";
+    const isOwner = booking.listing.ownerId === session.id;
+    const isRenter = booking.renterId === session.id;
+
+    if (!isAdmin && !isOwner && !isRenter) {
+      return NextResponse.json(
+        { error: "Forbidden: You do not have permission to modify this booking." },
+        { status: 403 }
+      );
+    }
+
+    // Strict role-per-action authorization
+    const ownerOnlyActions = [
+      "APPROVE",
+      "REJECT",
+      "START_RENTAL",
+      "START_ACTIVE",
+      "COMPLETE_RENTAL",
+      "COMPLETE",
+    ];
+    if (ownerOnlyActions.includes(action) && !isOwner && !isAdmin) {
+      return NextResponse.json(
+        { error: "Forbidden: Only the equipment owner or an admin can perform this action." },
+        { status: 403 }
+      );
+    }
+
+    // Strict state-machine validation
+    const terminalStatuses = ["COMPLETED", "CANCELLED", "REJECTED"];
+    if (terminalStatuses.includes(booking.status)) {
+      return NextResponse.json(
+        { error: `Booking is already ${booking.status} and cannot be modified.` },
+        { status: 400 }
+      );
+    }
+
+    if (action === "APPROVE" && !["PENDING", "APPROVED"].includes(booking.status)) {
+      return NextResponse.json(
+        { error: "Only pending bookings can be approved." },
+        { status: 400 }
+      );
+    }
+    if (action === "REJECT" && !["PENDING", "APPROVED", "CONFIRMED"].includes(booking.status)) {
+      return NextResponse.json(
+        { error: "Cannot reject a booking that is already active." },
+        { status: 400 }
+      );
+    }
+    if (
+      (action === "START_RENTAL" || action === "START_ACTIVE") &&
+      !["APPROVED", "CONFIRMED"].includes(booking.status)
+    ) {
+      return NextResponse.json(
+        { error: "Booking must be confirmed before starting handover." },
+        { status: 400 }
+      );
+    }
+    if (
+      (action === "COMPLETE_RENTAL" || action === "COMPLETE") &&
+      !["CONFIRMED", "ACTIVE"].includes(booking.status)
+    ) {
+      return NextResponse.json(
+        { error: "Only confirmed or active rentals can be marked completed." },
+        { status: 400 }
+      );
+    }
+    if (action === "CANCEL" && booking.status === "ACTIVE" && !isAdmin) {
+      return NextResponse.json(
+        { error: "Active rentals cannot be cancelled directly. Please open a dispute." },
+        { status: 400 }
+      );
     }
 
     const updated = await prisma.$transaction(async (tx) => {
@@ -76,10 +230,14 @@ export async function PATCH(
           where: { id: booking.id },
           data: {
             status: "CONFIRMED",
-            depositStatus: "HELD",
-            ownerNotes: body.ownerNotes || "Approved by owner. Ready for pickup.",
+            depositStatus: booking.payment?.status === "COMPLETED" ? "HELD" : booking.depositStatus,
+            ownerNotes: ownerNotes || "Approved by owner. Ready for pickup.",
           },
-          include: { listing: true, renter: true, payment: true },
+          include: {
+            listing: true,
+            renter: { select: SAFE_PARTICIPANT_SELECT },
+            payment: true,
+          },
         });
 
         await tx.notification.create({
@@ -101,9 +259,13 @@ export async function PATCH(
           data: {
             status: "REJECTED",
             depositStatus: "REFUNDED",
-            ownerNotes: body.ownerNotes || "Owner unavailable for selected dates.",
+            ownerNotes: ownerNotes || "Owner unavailable for selected dates.",
           },
-          include: { listing: true, renter: true, payment: true },
+          include: {
+            listing: true,
+            renter: { select: SAFE_PARTICIPANT_SELECT },
+            payment: true,
+          },
         });
 
         await tx.availabilityBlock.deleteMany({
@@ -150,7 +312,11 @@ export async function PATCH(
             status: "ACTIVE",
             handoverAt: new Date(),
           },
-          include: { listing: true, renter: true, payment: true },
+          include: {
+            listing: true,
+            renter: { select: SAFE_PARTICIPANT_SELECT },
+            payment: true,
+          },
         });
 
         await tx.notification.create({
@@ -167,7 +333,11 @@ export async function PATCH(
       }
 
       if (action === "COMPLETE_RENTAL" || action === "COMPLETE") {
-        const deduction = Number(body.depositDeduction || 0);
+        // Bound deduction strictly between 0 and depositAmount
+        const deduction = Math.min(
+          booking.depositAmount,
+          Math.max(0, Math.round(depositDeduction ?? 0))
+        );
         const refundedDeposit = Math.max(0, booking.depositAmount - deduction);
         const depositStatus =
           deduction > 0 ? "PARTIALLY_DEDUCTED" : "REFUNDED";
@@ -179,22 +349,20 @@ export async function PATCH(
             returnedAt: new Date(),
             depositStatus,
             ownerNotes:
-              body.ownerNotes ||
+              ownerNotes ||
               `Returned in great condition. ₹${refundedDeposit.toLocaleString("en-IN")} security deposit released.`,
           },
-          include: { listing: true, renter: true, payment: true },
+          include: {
+            listing: true,
+            renter: { select: SAFE_PARTICIPANT_SELECT },
+            payment: true,
+          },
         });
 
         await tx.availabilityBlock.deleteMany({
           where: { bookingId: booking.id },
         });
 
-        await tx.listing.update({
-          where: { id: booking.listingId },
-          data: { totalBookings: { increment: 1 } },
-        });
-
-        // Create Owner Payout record (92% net to owner, 8% platform commission)
         const gross = booking.rentalAmount + deduction;
         const platformFee = Math.round(gross * 0.08);
         const netAmount = gross - platformFee;
@@ -249,7 +417,7 @@ export async function PATCH(
         return { booking: res, refund: refundRecord };
       }
 
-      // Default: CANCEL booking
+      // CANCEL booking
       const refundCalc = calculateRefundBreakdown({
         rentalAmount: booking.rentalAmount,
         serviceFee: booking.serviceFee,
@@ -267,10 +435,14 @@ export async function PATCH(
           depositStatus: "REFUNDED",
           cancelledAt: new Date(),
           cancellationReason:
-            body.reason ||
-            `Cancelled by ${session?.role === "ADMIN" ? "Admin" : "User"}. ${refundCalc.policyExplanation}`,
+            reason ||
+            `Cancelled by ${isAdmin ? "Admin" : isOwner ? "Owner" : "Renter"}. ${refundCalc.policyExplanation}`,
         },
-        include: { listing: true, renter: true, payment: true },
+        include: {
+          listing: true,
+          renter: { select: SAFE_PARTICIPANT_SELECT },
+          payment: true,
+        },
       });
 
       await tx.availabilityBlock.deleteMany({
@@ -278,7 +450,11 @@ export async function PATCH(
       });
 
       let refundRecord = null;
-      if (booking.payment && refundCalc.totalRefund > 0) {
+      if (
+        booking.payment &&
+        booking.payment.status === "COMPLETED" &&
+        refundCalc.totalRefund > 0
+      ) {
         await tx.payment.update({
           where: { id: booking.payment.id },
           data: {
@@ -332,4 +508,3 @@ export async function PATCH(
     );
   }
 }
-

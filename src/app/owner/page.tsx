@@ -24,13 +24,14 @@ import { Badge } from "@/components/ui/badge";
 import { StatusBadge } from "@/components/status-badge";
 import { PageTransition } from "@/components/animations/PageTransition";
 import { EmptyState3D } from "@/components/3d/EmptyState3D";
+import { OwnerBidsPanel } from "@/components/bidding/owner-bids-panel";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { useAuth } from "@/contexts/auth-context";
 import { useBookings } from "@/contexts/booking-context";
 import { useToast } from "@/components/ui/toast";
 import { formatCurrency, formatDateShort } from "@/lib/utils";
-import type { Booking, Listing, OwnerPayout } from "@/lib/types";
+import type { Bid, Booking, Listing, OwnerPayout } from "@/lib/types";
 
 export default function OwnerDashboard() {
   const { user, isLoading: authLoading } = useAuth();
@@ -39,6 +40,7 @@ export default function OwnerDashboard() {
 
   const [listings, setListings] = useState<Listing[]>([]);
   const [bookings, setOwnerBookings] = useState<Booking[]>([]);
+  const [bids, setOwnerBids] = useState<Bid[]>([]);
   const [payouts, setPayouts] = useState<OwnerPayout[]>([]);
   const [analytics, setAnalytics] = useState({
     totalRentals: 0,
@@ -47,8 +49,26 @@ export default function OwnerDashboard() {
   });
   const [loadingOwner, setLoadingOwner] = useState(true);
   const [activeTab, setActiveTab] = useState<
-    "listings" | "requests" | "payouts" | "customers"
-  >("listings");
+    "listings" | "bids" | "requests" | "payouts" | "customers"
+  >(() => {
+    if (typeof window !== "undefined") {
+      const tabParam = new URLSearchParams(window.location.search).get("tab");
+      if (
+        tabParam &&
+        ["listings", "bids", "requests", "payouts", "customers"].includes(
+          tabParam
+        )
+      ) {
+        return tabParam as
+          | "listings"
+          | "bids"
+          | "requests"
+          | "payouts"
+          | "customers";
+      }
+    }
+    return "listings";
+  });
 
   // Availability Blocking Modal
   const [blockModalListing, setBlockModalListing] = useState<Listing | null>(
@@ -66,6 +86,7 @@ export default function OwnerDashboard() {
         const data = await res.json();
         setListings(Array.isArray(data?.listings) ? data.listings : []);
         setOwnerBookings(Array.isArray(data?.bookings) ? data.bookings : []);
+        setOwnerBids(Array.isArray(data?.bids) ? data.bids : []);
         setPayouts(Array.isArray(data?.payouts) ? data.payouts : []);
         if (data?.analytics) {
           setAnalytics({
@@ -131,20 +152,36 @@ export default function OwnerDashboard() {
   };
 
   const handleDeleteListing = async (listing: Listing) => {
-    setListings((prev) => prev.filter((l) => l.id !== listing.id));
+    if (!window.confirm(`Delete "${listing.title}"? This action cannot be undone.`)) {
+      return;
+    }
     try {
-      await fetch(`/api/listings/${listing.id}`, {
+      const res = await fetch(`/api/listings/${listing.id}`, {
         method: "DELETE",
         credentials: "include",
       });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        toast({
+          title: "Cannot Delete Listing",
+          description: data.error || "Pause this listing if it has active bookings.",
+          variant: "error",
+        });
+        return;
+      }
+      setListings((prev) => prev.filter((l) => l.id !== listing.id));
+      toast({
+        title: "Listing Removed",
+        description: `${listing.title} has been archived from your inventory.`,
+        variant: "info",
+      });
     } catch {
-      // Fallback
+      toast({
+        title: "Network Error",
+        description: "Unable to delete listing right now.",
+        variant: "error",
+      });
     }
-    toast({
-      title: "Listing Removed",
-      description: `${listing.title} has been archived from your inventory.`,
-      variant: "info",
-    });
   };
 
   const handleBlockDates = async (e: React.FormEvent) => {
@@ -293,25 +330,59 @@ export default function OwnerDashboard() {
         {/* Navigation Tabs */}
         <div className="flex flex-wrap items-center gap-2 bg-card p-1.5 rounded-xl border border-border w-fit">
           {[
-            { id: "listings", label: `My Listings (${listings.length})` },
-            { id: "requests", label: `Booking Requests (${bookings.length})` },
-            { id: "payouts", label: "Earnings & Payouts" },
-            { id: "customers", label: "Customer Directory" },
+            { id: "listings", label: `My Listings (${listings.length})`, badge: 0 },
+            {
+              id: "bids",
+              label: "Bids & Negotiations",
+              badge: bids.filter((b) =>
+                ["PENDING", "COUNTERED"].includes(b.status)
+              ).length,
+            },
+            { id: "requests", label: `Booking Requests (${bookings.length})`, badge: 0 },
+            { id: "payouts", label: "Earnings & Payouts", badge: 0 },
+            { id: "customers", label: "Customer Directory", badge: 0 },
           ].map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => setActiveTab(t.id as typeof activeTab)}
-              className={`px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                 activeTab === t.id
                   ? "bg-primary text-primary-foreground"
                   : "text-muted-foreground hover:text-foreground hover:bg-muted"
               }`}
             >
-              {t.label}
+              <span>{t.label}</span>
+              {t.badge > 0 && (
+                <span
+                  className={`px-1.5 py-0.2 rounded-full font-mono text-[10px] tabular-nums ${
+                    activeTab === t.id
+                      ? "bg-white/20 text-white"
+                      : "bg-[#D95D39] text-white"
+                  }`}
+                >
+                  {t.badge}
+                </span>
+              )}
             </button>
           ))}
         </div>
+
+        {/* TAB: BIDS & NEGOTIATIONS */}
+        {activeTab === "bids" && (
+          <PageTransition transitionKey="owner-bids" className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xl font-bold font-display text-foreground">
+                Incoming Bids &amp; Negotiations
+              </h2>
+            </div>
+            <OwnerBidsPanel
+              bids={bids}
+              listings={listings}
+              onRefresh={loadOwnerStudio}
+            />
+          </PageTransition>
+        )}
 
         {/* TAB 1: MY LISTINGS */}
         {activeTab === "listings" && (
@@ -456,77 +527,76 @@ export default function OwnerDashboard() {
               Booking Requests &amp; Active Handovers
             </h2>
             <div className="space-y-3">
-              {bookings.map((b) => (
-                <div
-                  key={b.id}
-                  className="bg-card rounded-xl border border-border p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover-lift"
-                >
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-xs font-bold text-primary">
-                        {b.bookingCode || b.id}
-                      </span>
-                      <StatusBadge status={b.status} />
-                    </div>
-                    <h3 className="font-display font-bold text-base text-foreground">
-                      {b.listing?.title || "Equipment Booking"}
-                    </h3>
-                    <p className="text-xs text-muted-foreground">
-                      Renter: {b.renter?.name || "Sneha Gupta (KYC Verified)"} •{" "}
-                      {formatDateShort(b.startDate)} – {formatDateShort(b.endDate)}
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono font-bold text-sm mr-2 tabular-nums">
-                      {formatCurrency(b.totalAmount)}
-                    </span>
-                    <Button
-                      size="sm"
-                      onClick={async () => {
-                        await handleOwnerBookingAction(b.id, "APPROVE");
-                        toast({
-                          title: "Booking Approved",
-                          description: "Renter notified for equipment pickup.",
-                          variant: "success",
-                        });
-                      }}
-                      className="gap-1"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      Approve
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={async () => {
-                        await handleOwnerBookingAction(b.id, "COMPLETE");
-                        toast({
-                          title: "Rental Completed & Deposit Settled",
-                          description: "Owner payout queued for settlement.",
-                          variant: "success",
-                        });
-                      }}
-                    >
-                      Mark Returned
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="destructive"
-                      onClick={async () => {
-                        await handleOwnerBookingAction(b.id, "REJECT");
-                        toast({
-                          title: "Request Declined",
-                          description: "Escrow hold refunded to renter.",
-                          variant: "info",
-                        });
-                      }}
-                    >
-                      Reject
-                    </Button>
-                  </div>
+              {bookings.length === 0 ? (
+                <div className="bg-card rounded-xl border border-border p-8 text-center text-sm text-muted-foreground">
+                  No booking requests yet.
                 </div>
-              ))}
+              ) : (
+                bookings.map((b) => (
+                  <div
+                    key={b.id}
+                    className="bg-card rounded-xl border border-border p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover-lift"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-xs font-bold text-primary">
+                          {b.bookingCode || b.id}
+                        </span>
+                        <StatusBadge status={b.status} />
+                      </div>
+                      <h3 className="font-display font-bold text-base text-foreground">
+                        {b.listing?.title || "Equipment Booking"}
+                      </h3>
+                      <p className="text-xs text-muted-foreground">
+                        Renter: {b.renter?.name || "Verified Renter"} •{" "}
+                        {formatDateShort(b.startDate)} – {formatDateShort(b.endDate)}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono font-bold text-sm mr-2 tabular-nums">
+                        {formatCurrency(b.totalAmount)}
+                      </span>
+                      {b.status === "PENDING" && (
+                        <Button
+                          size="sm"
+                          onClick={async () => {
+                            await handleOwnerBookingAction(b.id, "APPROVE");
+                          }}
+                          className="gap-1"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Approve
+                        </Button>
+                      )}
+                      {["CONFIRMED", "ACTIVE"].includes(b.status) && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={async () => {
+                            await handleOwnerBookingAction(b.id, "COMPLETE");
+                          }}
+                        >
+                          Mark Returned
+                        </Button>
+                      )}
+                      {["PENDING", "APPROVED", "CONFIRMED"].includes(b.status) && (
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          onClick={async () => {
+                            if (window.confirm("Decline this booking request and refund the renter?")) {
+                              await handleOwnerBookingAction(b.id, "REJECT");
+                            }
+                          }}
+                        >
+                          Reject
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           </PageTransition>
         )}

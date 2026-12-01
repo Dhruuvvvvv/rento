@@ -98,6 +98,16 @@ enum ItemRequestStatus {
   CLOSED
 }
 
+enum BidStatus {
+  PENDING
+  COUNTERED
+  ACCEPTED
+  REJECTED
+  OUTBID
+  WITHDRAWN
+  EXPIRED
+}
+
 model User {
   id                 String             @id @default(cuid())
   name               String
@@ -132,6 +142,7 @@ model User {
   payouts           OwnerPayout[]
   adminLogs         AdminActivityLog[]
   resetTokens       PasswordResetToken[]
+  bids              Bid[]              @relation("RenterBids")
 
   @@index([role])
   @@index([city])
@@ -208,6 +219,8 @@ model Listing {
   status             ListingStatus      @default(ACTIVE)
   cancellationPolicy CancellationPolicy @default(FLEXIBLE)
   pricePerDay        Float
+  minBidDailyRate    Int?
+  allowBidding       Boolean            @default(true)
   securityDeposit    Float
   latitude           Float?
   longitude          Float?
@@ -238,6 +251,7 @@ model Listing {
   wishlists          Wishlist[]
   messages           Message[]
   reports            Report[]
+  bids               Bid[]
 
   @@index([ownerId])
   @@index([category])
@@ -285,12 +299,14 @@ model Booking {
   renterId           String
   startDate          DateTime
   endDate            DateTime
-  daysCount          Int           @default(1)
-  rentalAmount       Float
-  serviceFee         Float         @default(0)
-  depositAmount      Float
-  totalAmount        Float
-  status             BookingStatus @default(PENDING)
+  daysCount           Int           @default(1)
+  rentalAmount        Float
+  serviceFee          Float         @default(0)
+  depositAmount       Float
+  totalAmount         Float
+  bidId               String?
+  negotiatedDailyRate Int?
+  status              BookingStatus @default(PENDING)
   depositStatus      DepositStatus @default(PENDING)
   renterNotes        String?
   ownerNotes         String?
@@ -310,10 +326,12 @@ model Booking {
   payout   OwnerPayout?
   disputes Dispute[]
   messages Message[]
+  bid      Bid?      @relation("AcceptedBidBooking")
 
   @@index([listingId, startDate, endDate])
   @@index([renterId])
   @@index([status])
+  @@index([bidId])
   @@map("bookings")
 }
 
@@ -352,7 +370,7 @@ model Payment {
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
 
-  booking Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  booking Booking  @relation(fields: [bookingId], references: [id], onDelete: Restrict)
   refunds Refund[]
 
   @@index([status])
@@ -370,8 +388,8 @@ model Refund {
   processedAt      DateTime?
   createdAt        DateTime     @default(now())
 
-  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
-  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Restrict)
 
   @@index([bookingId])
   @@map("refunds")
@@ -417,19 +435,51 @@ model Wishlist {
 }
 
 model Notification {
-  id        String   @id @default(cuid())
-  userId    String
-  title     String
-  message   String
-  type      String   @default("SYSTEM")
-  link      String?
-  isRead    Boolean  @default(false)
-  createdAt DateTime @default(now())
+  id         String   @id @default(cuid())
+  userId     String
+  title      String
+  message    String
+  type       String   @default("SYSTEM")
+  link       String?
+  listingId  String?
+  bidId      String?
+  targetRate Int?
+  isRead     Boolean  @default(false)
+  createdAt  DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, isRead])
+  @@index([bidId])
   @@map("notifications")
+}
+
+model Bid {
+  id                String    @id @default(cuid())
+  listingId         String
+  renterId          String
+  startDate         DateTime
+  endDate           DateTime
+  proposedDailyRate Int
+  eventualDailyRate Int?
+  ownerTargetRate   Int?
+  renterNote        String?
+  ownerMessage      String?
+  status            BidStatus @default(PENDING)
+  compositeScore    Float     @default(0)
+  bookingId         String?   @unique
+  expiresAt         DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  listing Listing  @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  renter  User     @relation("RenterBids", fields: [renterId], references: [id], onDelete: Cascade)
+  booking Booking? @relation("AcceptedBidBooking", fields: [bookingId], references: [id], onDelete: SetNull)
+
+  @@index([listingId, status, compositeScore])
+  @@index([listingId, startDate, endDate])
+  @@index([renterId, status])
+  @@map("bids")
 }
 
 model Message {
@@ -487,8 +537,8 @@ model Dispute {
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
 
-  booking   Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
-  initiator User    @relation("DisputeInitiator", fields: [initiatorId], references: [id], onDelete: Cascade)
+  booking   Booking @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  initiator User    @relation("DisputeInitiator", fields: [initiatorId], references: [id], onDelete: Restrict)
 
   @@index([bookingId])
   @@index([status])
@@ -508,8 +558,8 @@ model OwnerPayout {
   paidAt       DateTime?
   createdAt    DateTime     @default(now())
 
-  owner   User    @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  owner   User    @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Restrict)
 
   @@index([ownerId, status])
   @@map("owner_payouts")
@@ -525,7 +575,7 @@ model AdminActivityLog {
   ipAddress  String?
   createdAt  DateTime @default(now())
 
-  admin User @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  admin User @relation(fields: [adminId], references: [id], onDelete: Restrict)
 
   @@index([adminId])
   @@index([createdAt])

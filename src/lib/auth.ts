@@ -1,16 +1,32 @@
 import bcrypt from "bcryptjs";
+import crypto from "crypto";
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
+import type { NextRequest } from "next/server";
 import type { UserRole, VerificationStatus } from "@/lib/types";
 
 export const SESSION_COOKIE_NAME = "rento_session";
 
-const getJwtSecret = () => {
-  const secret =
-    process.env.JWT_SECRET ||
-    process.env.NEXTAUTH_SECRET ||
-    "rento-v2-super-secret-jwt-signing-key-2026-production-grade";
-  return new TextEncoder().encode(secret);
+// Ephemeral dev-only secret generated per process if JWT_SECRET is unset in development
+let devFallbackSecret: string | null = null;
+
+const getJwtSecret = (): Uint8Array => {
+  const secret = process.env.JWT_SECRET || process.env.NEXTAUTH_SECRET;
+  if (secret && secret.length >= 32) {
+    return new TextEncoder().encode(secret);
+  }
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(
+      "FATAL: JWT_SECRET environment variable must be set (min 32 characters) in production."
+    );
+  }
+  if (!devFallbackSecret) {
+    devFallbackSecret =
+      secret && secret.length > 0
+        ? secret
+        : crypto.randomBytes(32).toString("hex");
+  }
+  return new TextEncoder().encode(devFallbackSecret);
 };
 
 export interface SessionPayload {
@@ -30,6 +46,14 @@ export async function verifyPassword(
   hash: string
 ): Promise<boolean> {
   return bcrypt.compare(password, hash);
+}
+
+export function generateSecureToken(bytes = 32): string {
+  return crypto.randomBytes(bytes).toString("hex");
+}
+
+export function hashToken(token: string): string {
+  return crypto.createHash("sha256").update(token).digest("hex");
 }
 
 export async function signSessionToken(payload: SessionPayload): Promise<string> {
@@ -88,8 +112,70 @@ export async function getSessionFromCookies(): Promise<SessionPayload | null> {
   }
 }
 
-// Simple in-memory sliding-window rate limiter for API routes
+/**
+ * Extracts a safe client identifier for rate limiting.
+ * Prefers trusted platform headers over raw client-spoofable x-forwarded-for.
+ */
+export function getClientIp(request: NextRequest): string {
+  const cfIp = request.headers.get("cf-connecting-ip");
+  if (cfIp) return cfIp.trim();
+
+  const vercelIp = request.headers.get("x-vercel-forwarded-for");
+  if (vercelIp) return vercelIp.split(",")[0].trim();
+
+  const realIp = request.headers.get("x-real-ip");
+  if (realIp) return realIp.trim();
+
+  const xff = request.headers.get("x-forwarded-for");
+  if (xff) {
+    const parts = xff.split(",").map((s) => s.trim()).filter(Boolean);
+    // Use rightmost proxy-appended IP when behind a single reverse proxy
+    if (parts.length > 0) return parts[parts.length - 1];
+  }
+
+  return "local";
+}
+
+/**
+ * Validates Origin header on mutating API requests to defend against CSRF.
+ */
+export function isValidOrigin(request: NextRequest): boolean {
+  const origin = request.headers.get("origin");
+  if (!origin) return true; // Non-browser / same-origin requests without Origin header
+  const allowedOrigin = request.nextUrl.origin;
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL;
+  if (origin === allowedOrigin) return true;
+  if (appUrl) {
+    try {
+      if (origin === new URL(appUrl).origin) return true;
+    } catch {
+      // ignore invalid env URL
+    }
+  }
+  return false;
+}
+
+// Bounded in-memory sliding-window rate limiter with automatic eviction
+const MAX_RATE_LIMIT_ENTRIES = 10_000;
 const rateLimitStore = new Map<string, { count: number; resetAt: number }>();
+
+function evictExpiredRateLimits(now: number) {
+  if (rateLimitStore.size < MAX_RATE_LIMIT_ENTRIES) return;
+  for (const [k, v] of rateLimitStore.entries()) {
+    if (now > v.resetAt) {
+      rateLimitStore.delete(k);
+    }
+  }
+  // If still full, evict oldest entries
+  if (rateLimitStore.size >= MAX_RATE_LIMIT_ENTRIES) {
+    const toDelete = Math.floor(MAX_RATE_LIMIT_ENTRIES * 0.2);
+    let i = 0;
+    for (const k of rateLimitStore.keys()) {
+      rateLimitStore.delete(k);
+      if (++i >= toDelete) break;
+    }
+  }
+}
 
 export function checkRateLimit(
   key: string,
@@ -97,6 +183,8 @@ export function checkRateLimit(
   windowMs = 60_000
 ): { allowed: boolean; remaining: number; resetInMs: number } {
   const now = Date.now();
+  evictExpiredRateLimits(now);
+
   const record = rateLimitStore.get(key);
 
   if (!record || now > record.resetAt) {
@@ -119,4 +207,3 @@ export function checkRateLimit(
     resetInMs: Math.max(0, record.resetAt - now),
   };
 }
-

@@ -18,7 +18,7 @@ export function ProductLighting({
   shadowY = -1.02,
   shadowOpacity = 0.36,
   shadowScale = 6.2,
-  staticShadows = false,
+  staticShadows = true,
   environmentIntensity = 0.85,
 }: ProductLightingProps) {
   const gl = useThree((s) => s.gl);

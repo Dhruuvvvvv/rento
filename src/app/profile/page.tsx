@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useAuth } from "@/contexts/auth-context";
 import { useBookings } from "@/contexts/booking-context";
 import { useToast } from "@/components/ui/toast";
-import { mockUsers, mockReviews } from "@/lib/mock-data";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,34 +22,73 @@ import {
   KeyRound,
   Bell,
   Edit3,
+  Lock,
 } from "lucide-react";
 
 export default function ProfilePage() {
-  const { user, updateProfile, logout } = useAuth();
+  const { user, isLoggedIn, isLoading, updateProfile, logout } = useAuth();
   const { bookings } = useBookings();
   const { toast } = useToast();
 
-  const profileUser = user || mockUsers[2];
-  const userBookings = bookings.slice(0, 4);
-  const userReviews = mockReviews.slice(0, 3);
-
   // Interactive Settings Modals
   const [editOpen, setEditOpen] = useState(false);
-  const [name, setName] = useState(profileUser.name);
-  const [phone, setPhone] = useState(profileUser.phone || "+91 98765 43212");
-  const [city, setCity] = useState(profileUser.city || "Patiala");
-  const [bio, setBio] = useState(
-    profileUser.bio || "Film student and outdoor enthusiast."
-  );
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [city, setCity] = useState("");
+  const [bio, setBio] = useState("");
 
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [emailNotifications, setEmailNotifications] = useState(true);
   const [smsAlerts, setSmsAlerts] = useState(true);
 
+  if (isLoading) {
+    return (
+      <div className="min-h-[60vh] flex items-center justify-center text-sm text-muted-foreground">
+        Loading profile...
+      </div>
+    );
+  }
+
+  if (!isLoggedIn || !user) {
+    return (
+      <div className="min-h-[70vh] flex flex-col items-center justify-center p-4 text-center space-y-4">
+        <Lock className="w-10 h-10 text-muted-foreground" aria-hidden="true" />
+        <h1 className="text-2xl font-extrabold font-display">Sign in to view your profile</h1>
+        <p className="text-sm text-muted-foreground max-w-md">
+          Manage your KYC status, notification settings, and account security.
+        </p>
+        <Button asChild>
+          <Link href="/login?next=/profile">Sign In</Link>
+        </Button>
+      </div>
+    );
+  }
+
+  const profileUser = user;
+  const userBookings = bookings.slice(0, 4);
+  const userReviews: { id: string; userName: string; rating: number; comment: string; createdAt: string }[] = [];
+
+  const openEditModal = () => {
+    setName(profileUser.name || "");
+    setPhone(profileUser.phone || "");
+    setCity(profileUser.city || "");
+    setBio(profileUser.bio || "");
+    setEditOpen(true);
+  };
+
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    await updateProfile({ name, phone, city, bio });
+    const res = await updateProfile({ name, phone, city, bio });
+    if (!res.ok) {
+      toast({
+        title: "Update Failed",
+        description: res.error || "Could not update profile.",
+        variant: "error",
+      });
+      return;
+    }
     setEditOpen(false);
     toast({
       title: "Profile Updated",
@@ -60,21 +98,18 @@ export default function ProfilePage() {
   };
 
   const handleVerifyKyc = async () => {
-    await updateProfile({
-      verificationStatus: "VERIFIED",
-      emailVerified: true,
-    });
-    try {
-      await fetch("/api/auth/verify-email", {
-        method: "POST",
-        credentials: "include",
+    const res = await updateProfile({ requestVerification: true });
+    if (!res.ok) {
+      toast({
+        title: "Verification Request Failed",
+        description: res.error || "Could not submit KYC request.",
+        variant: "error",
       });
-    } catch {
-      // Fallback
+      return;
     }
     toast({
-      title: "KYC & Email Verified",
-      description: "Your account now carries the Verified Rento Community badge.",
+      title: "KYC Verification Requested",
+      description: "Your verification request has been queued for Trust & Safety review.",
       variant: "success",
     });
   };
@@ -148,7 +183,7 @@ export default function ProfilePage() {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setEditOpen(true)}
+            onClick={openEditModal}
             className="gap-1.5 shrink-0"
           >
             <Edit3 className="w-3.5 h-3.5" />
@@ -307,11 +342,15 @@ export default function ProfilePage() {
                   <input
                     type="checkbox"
                     checked={emailNotifications}
-                    onChange={(e) => {
-                      setEmailNotifications(e.target.checked);
+                    onChange={async (e) => {
+                      const next = e.target.checked;
+                      setEmailNotifications(next);
+                      const res = await updateProfile({ emailNotifications: next });
                       toast({
-                        title: "Notification Preference Saved",
-                        variant: "info",
+                        title: res.ok
+                          ? "Notification Preference Saved"
+                          : "Could Not Save Preference",
+                        variant: res.ok ? "info" : "error",
                       });
                     }}
                     className="accent-primary w-4 h-4"
@@ -322,11 +361,15 @@ export default function ProfilePage() {
                   <input
                     type="checkbox"
                     checked={smsAlerts}
-                    onChange={(e) => {
-                      setSmsAlerts(e.target.checked);
+                    onChange={async (e) => {
+                      const next = e.target.checked;
+                      setSmsAlerts(next);
+                      const res = await updateProfile({ smsNotifications: next });
                       toast({
-                        title: "SMS Alert Preference Saved",
-                        variant: "info",
+                        title: res.ok
+                          ? "SMS Alert Preference Saved"
+                          : "Could Not Save Preference",
+                        variant: res.ok ? "info" : "error",
                       });
                     }}
                     className="accent-primary w-4 h-4"
@@ -410,27 +453,51 @@ export default function ProfilePage() {
         title="Update Account Password"
       >
         <form
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
+            const res = await updateProfile({ currentPassword, newPassword });
+            if (!res.ok) {
+              toast({
+                title: "Password Update Failed",
+                description: res.error || "Please verify your current password.",
+                variant: "error",
+              });
+              return;
+            }
             setPasswordModalOpen(false);
+            setCurrentPassword("");
             setNewPassword("");
             toast({
               title: "Password Updated",
-              description: "Your account password has been rotated.",
+              description: "Your account password has been updated.",
               variant: "success",
             });
           }}
           className="space-y-4"
         >
           <div className="space-y-1.5">
-            <Label>New Password</Label>
+            <Label htmlFor="prof-current-pw">Current Password</Label>
             <Input
+              id="prof-current-pw"
               type="password"
+              autoComplete="current-password"
               required
-              minLength={6}
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+              placeholder="Enter current password"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="prof-new-pw">New Password</Label>
+            <Input
+              id="prof-new-pw"
+              type="password"
+              autoComplete="new-password"
+              required
+              minLength={8}
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
-              placeholder="Minimum 6 characters"
+              placeholder="Minimum 8 characters"
             />
           </div>
           <div className="flex justify-end gap-2">

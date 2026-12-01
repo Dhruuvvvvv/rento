@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getSessionFromCookies } from "@/lib/auth";
+import { listBidsForOwner } from "@/lib/bid-store";
 
 export async function GET(request: NextRequest) {
   try {
@@ -18,13 +19,14 @@ export async function GET(request: NextRequest) {
         ? searchParams.get("ownerId")!
         : session.id;
 
-    const [listings, bookings, payouts, reviews] = await Promise.all([
+    const [listings, bookings, payouts, reviews, bids] = await Promise.all([
       prisma.listing.findMany({
         where: { ownerId },
         include: {
           availabilityBlocks: true,
         },
         orderBy: { createdAt: "desc" },
+        take: 100,
       }),
       prisma.booking.findMany({
         where: { listing: { ownerId } },
@@ -45,6 +47,7 @@ export async function GET(request: NextRequest) {
           payment: true,
         },
         orderBy: { createdAt: "desc" },
+        take: 100,
       }),
       prisma.ownerPayout.findMany({
         where: { ownerId },
@@ -56,6 +59,7 @@ export async function GET(request: NextRequest) {
           },
         },
         orderBy: { createdAt: "desc" },
+        take: 100,
       }),
       prisma.review.findMany({
         where: { listing: { ownerId } },
@@ -64,7 +68,9 @@ export async function GET(request: NextRequest) {
           listing: { select: { id: true, title: true } },
         },
         orderBy: { createdAt: "desc" },
+        take: 100,
       }),
+      listBidsForOwner(ownerId, "score"),
     ]);
 
     const activeBookings = bookings.filter((b) =>
@@ -93,7 +99,11 @@ export async function GET(request: NextRequest) {
         completedRentals: completedBookings.length,
         totalEarnings,
         avgRating,
+        activeBidsCount: bids.filter((b) =>
+          ["PENDING", "COUNTERED"].includes(b.status)
+        ).length,
       },
+      bids,
       listings: listings.map((l) => ({
         ...l,
         createdAt: l.createdAt.toISOString(),

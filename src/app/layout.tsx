@@ -3,7 +3,6 @@ import localFont from "next/font/local";
 import "./globals.css";
 import { Navbar } from "@/components/navbar";
 import { Footer } from "@/components/footer";
-import { StudioLoadingScreen } from "@/components/3d/StudioLoadingScreen";
 import { AuthProvider } from "@/contexts/auth-context";
 import { BookingProvider } from "@/contexts/booking-context";
 import { ToastProvider } from "@/components/ui/toast";
@@ -28,7 +27,6 @@ const jetbrainsMono = localFont({
   display: "swap",
 });
 
-
 export const metadata: Metadata = {
   title: "Rento — Verified Equipment & Gear Rental Marketplace",
   description:
@@ -46,12 +44,19 @@ export default function RootLayout({
       className={`${bricolage.variable} ${publicSans.variable} ${jetbrainsMono.variable}`}
     >
       <body className="font-sans antialiased min-h-screen flex flex-col bg-background text-foreground">
-        <StudioLoadingScreen />
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[120] focus:px-4 focus:py-2 focus:rounded-lg focus:bg-primary focus:text-primary-foreground focus:text-sm focus:font-semibold focus:shadow-lg"
+        >
+          Skip to main content
+        </a>
         <ToastProvider>
           <AuthProvider>
             <BookingProvider>
               <Navbar />
-              <main className="flex-1">{children}</main>
+              <main id="main-content" className="flex-1">
+                {children}
+              </main>
               <Footer />
             </BookingProvider>
           </AuthProvider>

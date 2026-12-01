@@ -4,17 +4,28 @@ import { prisma } from "@/lib/db";
 
 export async function POST(request: NextRequest) {
   try {
+    const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
+    if (!webhookSecret || webhookSecret === "your_razorpay_webhook_secret") {
+      return NextResponse.json(
+        { error: "Webhook secret is not configured." },
+        { status: 503 }
+      );
+    }
+
     const rawBody = await request.text();
     const signature = request.headers.get("x-razorpay-signature") || "";
-    const webhookSecret =
-      process.env.RAZORPAY_WEBHOOK_SECRET || "rento_webhook_secret_test";
 
     const expectedSignature = crypto
       .createHmac("sha256", webhookSecret)
       .update(rawBody)
       .digest("hex");
 
-    if (signature !== expectedSignature) {
+    const sigBuf = Buffer.from(signature, "utf8");
+    const expBuf = Buffer.from(expectedSignature, "utf8");
+    if (
+      sigBuf.length !== expBuf.length ||
+      !crypto.timingSafeEqual(sigBuf, expBuf)
+    ) {
       return NextResponse.json(
         { error: "Invalid webhook signature" },
         { status: 400 }
@@ -30,7 +41,7 @@ export async function POST(request: NextRequest) {
         where: { razorpayOrderId: paymentEntity.order_id },
       });
 
-      if (payment) {
+      if (payment && payment.status !== "COMPLETED") {
         await prisma.$transaction([
           prisma.payment.update({
             where: { id: payment.id },
@@ -52,7 +63,10 @@ export async function POST(request: NextRequest) {
       }
     } else if (event === "payment.failed" && paymentEntity?.order_id) {
       await prisma.payment.updateMany({
-        where: { razorpayOrderId: paymentEntity.order_id },
+        where: {
+          razorpayOrderId: paymentEntity.order_id,
+          status: { not: "COMPLETED" },
+        },
         data: {
           status: "FAILED",
           failureReason:
@@ -70,4 +84,3 @@ export async function POST(request: NextRequest) {
     );
   }
 }
-
