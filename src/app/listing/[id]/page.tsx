@@ -59,6 +59,8 @@ export default function ListingPage() {
   const [listing, setListing] = useState<Listing | undefined>(() =>
     getListingById(id)
   );
+  const [loadingListing, setLoadingListing] = useState<boolean>(() => !getListingById(id));
+  const [relatedFromDb, setRelatedFromDb] = useState<Listing[]>([]);
   const [reviews, setReviews] = useState<Review[]>(() =>
     getReviewsByListing(id)
   );
@@ -74,6 +76,7 @@ export default function ListingPage() {
   // Modals: Message Owner, Report Listing, Write Review
   const [messageModalOpen, setMessageModalOpen] = useState(false);
   const [messageBody, setMessageBody] = useState("");
+  const [sendingMessage, setSendingMessage] = useState(false);
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [reportReason, setReportReason] = useState("MISLEADING");
   const [reportDetails, setReportDetails] = useState("");
@@ -84,20 +87,39 @@ export default function ListingPage() {
   const [submittingReview, setSubmittingReview] = useState(false);
 
   useEffect(() => {
+    setLoadingListing(true);
     fetch(`/api/listings/${id}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (data?.listing) {
-          setListing(data.listing);
-          if (data.listing.images?.[0]) {
-            setActiveImage(data.listing.images[0]);
+          const normalizedListing: Listing = {
+            ...data.listing,
+            blockedDates:
+              data.listing.blockedDates ||
+              (Array.isArray(data.listing.availabilityBlocks)
+                ? data.listing.availabilityBlocks.map(
+                    (b: { startDate: string; endDate: string; reason?: string }) => ({
+                      startDate: b.startDate,
+                      endDate: b.endDate,
+                      reason: b.reason,
+                    })
+                  )
+                : []),
+          };
+          setListing(normalizedListing);
+          if (normalizedListing.images?.[0]) {
+            setActiveImage(normalizedListing.images[0]);
           }
         }
         if (Array.isArray(data?.reviews)) {
           setReviews(data.reviews);
         }
+        if (Array.isArray(data?.relatedListings)) {
+          setRelatedFromDb(data.relatedListings);
+        }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setLoadingListing(false));
   }, [id]);
 
   // Generate 14-day visual availability strip
@@ -127,6 +149,15 @@ export default function ListingPage() {
     if (!listing) return null;
     return resolveListingModel(listing);
   }, [listing?.id, listing?.title, listing?.category]);
+
+  if (loadingListing && !listing) {
+    return (
+      <div className="max-w-4xl mx-auto px-4 py-20 text-center space-y-4">
+        <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin mx-auto" />
+        <p className="text-muted-foreground text-sm">Loading equipment details...</p>
+      </div>
+    );
+  }
 
   if (!listing) {
     return (
@@ -163,9 +194,12 @@ export default function ListingPage() {
         })
       : null;
 
-  const relatedListings = mockListings
-    .filter((l) => l.id !== listing.id && l.category === listing.category)
-    .slice(0, 3);
+  const relatedListings =
+    relatedFromDb.length > 0
+      ? relatedFromDb.slice(0, 3)
+      : mockListings
+          .filter((l) => l.id !== listing.id && l.category === listing.category)
+          .slice(0, 3);
 
   const handleRequestBook = () => {
     if (!startDate || !endDate || conflictDetected) return;
@@ -175,27 +209,53 @@ export default function ListingPage() {
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!messageBody.trim()) return;
+    if (!isLoggedIn) {
+      setMessageModalOpen(false);
+      router.push(`/login?next=${encodeURIComponent(`/listing/${listing.id}`)}`);
+      return;
+    }
+    setSendingMessage(true);
     try {
-      await fetch("/api/messages", {
+      const res = await fetch("/api/messages", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({
           receiverId: listing.ownerId,
           listingId: listing.id,
-          body: messageBody,
+          content: messageBody.trim(),
         }),
       });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast({
+          title: "Could Not Send Message",
+          description: data?.error || "Please try again.",
+          variant: "error",
+        });
+        return;
+      }
+      setMessageModalOpen(false);
+      setMessageBody("");
+      toast({
+        title: `Message Sent to ${listing.owner?.name || "Owner"}`,
+        description: "Opening your live conversation in Messages.",
+        variant: "success",
+      });
+      router.push(
+        `/messages?to=${encodeURIComponent(listing.ownerId)}&listingId=${encodeURIComponent(
+          listing.id
+        )}`
+      );
     } catch {
-      // Fallback
+      toast({
+        title: "Network Error",
+        description: "Could not send message. Please try again.",
+        variant: "error",
+      });
+    } finally {
+      setSendingMessage(false);
     }
-    setMessageModalOpen(false);
-    setMessageBody("");
-    toast({
-      title: `Message Sent to ${listing.owner?.name || "Owner"}`,
-      description: "You can continue the conversation anytime in your Messages inbox.",
-      variant: "success",
-    });
   };
 
   const handleSubmitReport = async (e: React.FormEvent) => {

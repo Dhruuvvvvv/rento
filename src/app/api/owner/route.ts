@@ -5,8 +5,18 @@ import { getSessionFromCookies } from "@/lib/auth";
 export async function GET(request: NextRequest) {
   try {
     const session = await getSessionFromCookies();
+    if (!session) {
+      return NextResponse.json(
+        { error: "Please sign in to access Owner Studio." },
+        { status: 401 }
+      );
+    }
+
     const { searchParams } = new URL(request.url);
-    const ownerId = searchParams.get("ownerId") || session?.id || "user-1";
+    const ownerId =
+      session.role === "ADMIN" && searchParams.get("ownerId")
+        ? searchParams.get("ownerId")!
+        : session.id;
 
     const [listings, bookings, payouts, reviews] = await Promise.all([
       prisma.listing.findMany({

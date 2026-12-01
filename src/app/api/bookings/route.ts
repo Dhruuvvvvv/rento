@@ -20,9 +20,15 @@ const createBookingSchema = z.object({
 export async function GET(request: NextRequest) {
   try {
     const session = await getSessionFromCookies();
+    if (!session) {
+      return NextResponse.json({ bookings: [] }, { status: 200 });
+    }
     const { searchParams } = new URL(request.url);
     const roleView = searchParams.get("view") || "renter"; // renter | owner | admin
-    const userId = searchParams.get("userId") || session?.id || "user-3";
+    const userId =
+      session.role === "ADMIN" && searchParams.get("userId")
+        ? searchParams.get("userId")!
+        : session.id;
 
     const whereClause =
       roleView === "admin" && session?.role === "ADMIN"
@@ -105,9 +111,19 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const session = await getSessionFromCookies();
+    if (!session) {
+      return NextResponse.json(
+        { error: "Please sign in to book equipment." },
+        { status: 401 }
+      );
+    }
+
     const body = await request.json();
 
-    const parsed = createBookingSchema.safeParse(body);
+    const parsed = createBookingSchema.safeParse({
+      ...body,
+      renterNotes: body.renterNotes ?? body.notes,
+    });
     if (!parsed.success) {
       return NextResponse.json(
         {
@@ -119,7 +135,7 @@ export async function POST(request: NextRequest) {
 
     const { listingId, startDate, endDate, renterNotes, instantConfirm } =
       parsed.data;
-    const renterId = session?.id || body.renterId || "user-3";
+    const renterId = session.id;
 
     // Transactional booking creation to prevent race conditions & date conflicts
     const result = await prisma.$transaction(async (tx) => {
@@ -166,6 +182,10 @@ export async function POST(request: NextRequest) {
 
       if (!listing.isAvailable || listing.status !== "ACTIVE") {
         throw new Error("LISTING_UNAVAILABLE");
+      }
+
+      if (listing.ownerId === renterId) {
+        throw new Error("SELF_BOOKING");
       }
 
       // Check date conflicts against both AvailabilityBlock and active Bookings
@@ -248,6 +268,11 @@ export async function POST(request: NextRequest) {
         },
       });
 
+      await tx.listing.update({
+        where: { id: listing.id },
+        data: { totalBookings: { increment: 1 } },
+      });
+
       await tx.notification.create({
         data: {
           userId: listing.ownerId,
@@ -294,6 +319,12 @@ export async function POST(request: NextRequest) {
     if (message === "LISTING_UNAVAILABLE") {
       return NextResponse.json(
         { error: "This item is currently paused or unavailable for rental." },
+        { status: 400 }
+      );
+    }
+    if (message === "SELF_BOOKING") {
+      return NextResponse.json(
+        { error: "You cannot rent your own equipment listing." },
         { status: 400 }
       );
     }

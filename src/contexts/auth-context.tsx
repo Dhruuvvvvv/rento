@@ -58,6 +58,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (data?.user) {
           setUser(data.user);
           localStorage.setItem("rento_user", JSON.stringify(data.user));
+        } else if (data && data.user === null) {
+          setUser(null);
+          localStorage.removeItem("rento_user");
         }
       })
       .catch(() => {})
@@ -105,15 +108,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         localStorage.setItem("rento_user", JSON.stringify(data.user));
         return { ok: true, user: data.user };
       } catch {
-        const found = mockUsers.find(
-          (u) => u.email.toLowerCase() === email.toLowerCase()
-        );
-        if (found) {
-          setUser(found);
-          localStorage.setItem("rento_user", JSON.stringify(found));
-          return { ok: true, user: found };
-        }
-        return { ok: false, error: "Unable to sign in right now." };
+        return { ok: false, error: "Unable to sign in right now. Please try again." };
       }
     },
     []

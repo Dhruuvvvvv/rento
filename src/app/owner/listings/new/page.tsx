@@ -5,30 +5,40 @@ import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { categories } from "@/lib/mock-data";
+import { useAuth } from "@/contexts/auth-context";
 import { useToast } from "@/components/ui/toast";
 import Link from "next/link";
-import { X, CheckCircle2, Upload, Plus } from "lucide-react";
+import {
+  X,
+  CheckCircle2,
+  Upload,
+  Loader2,
+  Lock,
+  AlertCircle,
+  ExternalLink,
+} from "lucide-react";
 
 const listingSchema = z.object({
   title: z.string().min(5, "Title must be at least 5 characters"),
   category: z.string().min(1, "Category is required"),
   description: z.string().min(20, "Description must be at least 20 characters"),
-  condition: z.string().min(1, "Condition is required"),
+  condition: z.enum(["NEW", "LIKE_NEW", "GOOD", "FAIR"]),
   price: z.number().positive("Price must be greater than 0"),
   deposit: z.number().min(0, "Deposit cannot be negative"),
-  location: z.string().min(1, "Location is required"),
-  city: z.string().min(1, "City is required"),
-  images: z.array(z.string()).min(1, "At least one image is required"),
+  location: z.string().min(2, "Location is required"),
+  city: z.string().min(2, "City is required"),
+  images: z.array(z.string().min(1)).min(1, "At least one image is required"),
 });
 
 export default function CreateListing() {
+  const { user, isLoading: authLoading, refreshUser } = useAuth();
   const { toast } = useToast();
 
   const [formData, setFormData] = useState({
     title: "",
     category: "",
     description: "",
-    condition: "LIKE_NEW",
+    condition: "LIKE_NEW" as "NEW" | "LIKE_NEW" | "GOOD" | "FAIR",
     price: "",
     deposit: "",
     location: "",
@@ -39,23 +49,42 @@ export default function CreateListing() {
 
   const [imageUrl, setImageUrl] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [success, setSuccess] = useState(false);
+  const [serverError, setServerError] = useState("");
+  const [createdListingId, setCreatedListingId] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   const handleAddImage = () => {
-    if (imageUrl.trim()) {
-      setFormData((prev) => ({
+    const trimmed = imageUrl.trim();
+    if (!trimmed) return;
+    if (
+      !trimmed.startsWith("http://") &&
+      !trimmed.startsWith("https://") &&
+      !trimmed.startsWith("/")
+    ) {
+      setErrors((prev) => ({
         ...prev,
-        images: [...prev.images, imageUrl.trim()],
+        images: "Please enter a valid https:// image URL or upload a file.",
       }));
-      setImageUrl("");
+      return;
     }
+    setErrors((prev) => {
+      const next = { ...prev };
+      delete next.images;
+      return next;
+    });
+    setFormData((prev) => ({
+      ...prev,
+      images: [...prev.images, trimmed],
+    }));
+    setImageUrl("");
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setUploading(true);
+    setServerError("");
     try {
       const fd = new FormData();
       fd.append("file", file);
@@ -64,19 +93,34 @@ export default function CreateListing() {
         credentials: "include",
         body: fd,
       });
-      if (res.ok) {
-        const data = await res.json();
-        if (data?.url) {
-          setFormData((prev) => ({
-            ...prev,
-            images: [...prev.images, data.url],
-          }));
-        }
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.url) {
+        setFormData((prev) => ({
+          ...prev,
+          images: [...prev.images, data.url],
+        }));
+        setErrors((prev) => {
+          const next = { ...prev };
+          delete next.images;
+          return next;
+        });
+        toast({
+          title: "Photo Uploaded",
+          description: "Equipment photo attached to your listing.",
+          variant: "success",
+        });
+      } else {
+        const msg = data?.error || "Image upload failed. Try a smaller JPEG/PNG/WebP.";
+        setServerError(msg);
+        toast({ title: "Upload Failed", description: msg, variant: "error" });
       }
     } catch {
-      // Fallback
+      const msg = "Network error while uploading image.";
+      setServerError(msg);
+      toast({ title: "Upload Failed", description: msg, variant: "error" });
     } finally {
       setUploading(false);
+      e.target.value = "";
     }
   };
 
@@ -89,69 +133,130 @@ export default function CreateListing() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setServerError("");
+
+    const parsed = listingSchema.safeParse({
+      ...formData,
+      price: Number(formData.price),
+      deposit: formData.deposit === "" ? 0 : Number(formData.deposit),
+    });
+
+    if (!parsed.success) {
+      const newErrors: Record<string, string> = {};
+      parsed.error.issues.forEach((err: z.ZodIssue) => {
+        if (err.path[0]) newErrors[err.path[0].toString()] = err.message;
+      });
+      setErrors(newErrors);
+      return;
+    }
+
+    setErrors({});
+    setSubmitting(true);
 
     try {
-      const parsed = listingSchema.parse({
-        ...formData,
-        price: Number(formData.price),
-        deposit: Number(formData.deposit),
-      });
-      setErrors({});
-
-      await fetch("/api/listings", {
+      const res = await fetch("/api/listings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({
-          title: parsed.title,
-          category: parsed.category,
-          description: parsed.description,
-          condition: parsed.condition,
-          pricePerDay: parsed.price,
-          deposit: parsed.deposit,
-          location: parsed.location,
-          city: parsed.city,
+          title: parsed.data.title,
+          category: parsed.data.category,
+          description: parsed.data.description,
+          condition: parsed.data.condition,
+          pricePerDay: parsed.data.price,
+          securityDeposit: parsed.data.deposit,
+          location: parsed.data.location,
+          city: parsed.data.city,
           cancellationPolicy: formData.cancellationPolicy,
-          images: parsed.images,
+          images: parsed.data.images,
         }),
-      }).catch(() => {});
+      });
 
-      setSuccess(true);
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        const msg = data?.error || "Failed to publish listing. Please check your inputs.";
+        setServerError(msg);
+        toast({
+          title: "Could Not Publish Listing",
+          description: msg,
+          variant: "error",
+        });
+        return;
+      }
+
+      await refreshUser();
+      setCreatedListingId(data?.listing?.id || "published");
       toast({
-        title: "Equipment Listing Published",
-        description: `${parsed.title} is now live in ${parsed.city}.`,
+        title: "Equipment Listing Published Live",
+        description: `${parsed.data.title} is now live in ${parsed.data.city}.`,
         variant: "success",
       });
-    } catch (error) {
-      if (error instanceof z.ZodError) {
-        const newErrors: Record<string, string> = {};
-        error.issues.forEach((err: z.ZodIssue) => {
-          if (err.path[0]) newErrors[err.path[0].toString()] = err.message;
-        });
-        setErrors(newErrors);
-      }
+    } catch {
+      const msg = "Network error while publishing listing. Please try again.";
+      setServerError(msg);
+      toast({ title: "Publish Failed", description: msg, variant: "error" });
+    } finally {
+      setSubmitting(false);
     }
   };
 
-  if (success) {
+  if (!authLoading && !user) {
+    return (
+      <div className="max-w-xl mx-auto py-20 px-4 text-center space-y-5">
+        <div className="w-12 h-12 rounded-2xl bg-primary/10 text-primary flex items-center justify-center mx-auto">
+          <Lock className="w-6 h-6" />
+        </div>
+        <h1 className="text-2xl font-extrabold font-display text-foreground">
+          Sign in to Publish Equipment
+        </h1>
+        <p className="text-sm text-muted-foreground">
+          Create a free account or sign in with Google to list your gear on Rento and
+          start receiving escrow-protected bookings.
+        </p>
+        <div className="flex justify-center gap-3 pt-2">
+          <Link href="/login?next=/owner/listings/new">
+            <Button className="font-bold px-6">Sign In</Button>
+          </Link>
+          <Link href="/register">
+            <Button variant="outline" className="px-6">
+              Create Account
+            </Button>
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (createdListingId) {
     return (
       <div className="max-w-xl mx-auto py-16 px-4 text-center space-y-6">
         <div className="bg-success/10 border border-success/30 text-success p-8 rounded-2xl flex flex-col items-center gap-3">
           <CheckCircle2 className="w-12 h-12" />
           <h2 className="text-2xl font-extrabold font-display">
-            Listing published successfully!
+            Listing published to database!
           </h2>
           <p className="text-xs text-muted-foreground">
-            Your equipment is now indexed in the marketplace and protected by Rento Escrow.
+            Your equipment is now live in the marketplace and ready for real bookings.
           </p>
         </div>
-        <div className="flex gap-3">
+        <div className="flex flex-col sm:flex-row gap-3">
+          {createdListingId !== "published" && (
+            <Link href={`/listing/${createdListingId}`} className="flex-1">
+              <Button className="w-full gap-1.5 font-bold">
+                <ExternalLink className="w-4 h-4" />
+                View Live Listing
+              </Button>
+            </Link>
+          )}
           <Link href="/owner" className="flex-1">
-            <Button className="w-full">Return to Dashboard</Button>
+            <Button variant="outline" className="w-full">
+              Owner Studio
+            </Button>
           </Link>
           <Link href="/browse" className="flex-1">
             <Button variant="outline" className="w-full">
-              View Marketplace
+              Browse Marketplace
             </Button>
           </Link>
         </div>
@@ -174,6 +279,13 @@ export default function CreateListing() {
         onSubmit={handleSubmit}
         className="space-y-8 bg-card p-6 sm:p-8 rounded-2xl border border-border shadow-xs"
       >
+        {serverError && (
+          <div className="p-4 rounded-xl bg-destructive/10 border border-destructive/30 flex items-start gap-2.5 text-xs text-destructive">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <p className="font-medium">{serverError}</p>
+          </div>
+        )}
+
         {/* Item Details */}
         <section className="space-y-4">
           <h2 className="text-lg font-bold font-display border-b border-border pb-2">
@@ -228,11 +340,14 @@ export default function CreateListing() {
                 className="w-full h-10 border border-border rounded-lg px-3 bg-card text-sm"
                 value={formData.condition}
                 onChange={(e) =>
-                  setFormData({ ...formData, condition: e.target.value })
+                  setFormData({
+                    ...formData,
+                    condition: e.target.value as "NEW" | "LIKE_NEW" | "GOOD" | "FAIR",
+                  })
                 }
               >
+                <option value="NEW">Brand New</option>
                 <option value="LIKE_NEW">Like New</option>
-                <option value="EXCELLENT">Excellent</option>
                 <option value="GOOD">Good / Field Tested</option>
                 <option value="FAIR">Fair</option>
               </select>
@@ -245,7 +360,7 @@ export default function CreateListing() {
             </label>
             <textarea
               className="w-full border border-border rounded-lg p-3 bg-card text-sm h-28"
-              placeholder="Detail the model, lens/attachments included, battery count, and condition..."
+              placeholder="Detail the model, lens/attachments included, battery count, and condition (at least 20 characters)..."
               value={formData.description}
               onChange={(e) =>
                 setFormData({ ...formData, description: e.target.value })
@@ -271,6 +386,7 @@ export default function CreateListing() {
               </label>
               <Input
                 type="number"
+                min="1"
                 placeholder="1500"
                 value={formData.price}
                 onChange={(e) =>
@@ -287,6 +403,7 @@ export default function CreateListing() {
               </label>
               <Input
                 type="number"
+                min="0"
                 placeholder="5000"
                 value={formData.deposit}
                 onChange={(e) =>
@@ -340,6 +457,8 @@ export default function CreateListing() {
                 <option value="Mohali">Mohali</option>
                 <option value="Delhi">Delhi NCR</option>
                 <option value="Amritsar">Amritsar</option>
+                <option value="Bengaluru">Bengaluru</option>
+                <option value="Mumbai">Mumbai</option>
               </select>
             </div>
           </div>
@@ -353,7 +472,7 @@ export default function CreateListing() {
           <div className="flex flex-col sm:flex-row gap-2">
             <Input
               type="url"
-              placeholder="Paste image URL"
+              placeholder="Paste image URL (https://...)"
               className="flex-1"
               value={imageUrl}
               onChange={(e) => setImageUrl(e.target.value)}
@@ -366,8 +485,9 @@ export default function CreateListing() {
               {uploading ? "Uploading..." : "Upload File"}
               <input
                 type="file"
-                accept="image/*"
+                accept="image/jpeg,image/png,image/webp,image/avif"
                 onChange={handleFileUpload}
+                disabled={uploading}
                 className="hidden"
               />
             </label>
@@ -401,8 +521,13 @@ export default function CreateListing() {
           )}
         </section>
 
-        <Button type="submit" className="w-full h-12 font-bold text-base">
-          Publish Listing
+        <Button
+          type="submit"
+          disabled={submitting || uploading}
+          className="w-full h-12 font-bold text-base gap-2"
+        >
+          {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+          {submitting ? "Publishing to Database..." : "Publish Listing"}
         </Button>
       </form>
     </div>

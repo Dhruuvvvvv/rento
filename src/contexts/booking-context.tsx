@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, useState, useCallback, useEffect } from "react";
 import { Booking, BookingStatus } from "@/lib/types";
-import { mockBookings, mockListings } from "@/lib/mock-data";
+import { useAuth } from "@/contexts/auth-context";
 
 interface BookingContextType {
   bookings: Booking[];
@@ -21,12 +21,8 @@ interface BookingContextType {
 const BookingContext = createContext<BookingContextType | undefined>(undefined);
 
 export function BookingProvider({ children }: { children: React.ReactNode }) {
-  const [bookings, setBookings] = useState<Booking[]>(() => {
-    return mockBookings.map((b) => ({
-      ...b,
-      listing: mockListings.find((l) => l.id === b.listingId),
-    }));
-  });
+  const { user } = useAuth();
+  const [bookings, setBookings] = useState<Booking[]>([]);
   const [isLoading, setIsLoading] = useState(false);
 
   const refreshBookings = useCallback(async () => {
@@ -35,29 +31,27 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
       const res = await fetch("/api/bookings", { credentials: "include" });
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data?.bookings) && data.bookings.length > 0) {
-          setBookings(data.bookings);
-        }
+        setBookings(Array.isArray(data?.bookings) ? data.bookings : []);
       }
     } catch {
-      // Fallback to in-memory bookings if offline
+      // Keep current bookings on transient network error
     } finally {
       setIsLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    refreshBookings();
-  }, [refreshBookings]);
+    if (user?.id) {
+      refreshBookings();
+    } else {
+      setBookings([]);
+    }
+  }, [user?.id, refreshBookings]);
 
   const addBooking = useCallback((booking: Booking) => {
-    const enriched: Booking = {
-      ...booking,
-      listing: booking.listing || mockListings.find((l) => l.id === booking.listingId),
-    };
     setBookings((prev) => {
-      const filtered = prev.filter((b) => b.id !== enriched.id);
-      return [enriched, ...filtered];
+      const filtered = prev.filter((b) => b.id !== booking.id);
+      return [booking, ...filtered];
     });
   }, []);
 
@@ -87,12 +81,15 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
           credentials: "include",
           body: JSON.stringify({ action, reason }),
         });
+        if (res.ok) {
+          await refreshBookings();
+        }
         return res.ok;
       } catch {
-        return true;
+        return false;
       }
     },
-    []
+    [refreshBookings]
   );
 
   const cancelBooking = useCallback(
@@ -114,14 +111,15 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
         });
         if (res.ok) {
           const data = await res.json();
+          await refreshBookings();
           return { refundAmount: data.refundAmount };
         }
       } catch {
-        // Fallback optimistic
+        // Ignore transient network error
       }
       return {};
     },
-    []
+    [refreshBookings]
   );
 
   const getBooking = useCallback(

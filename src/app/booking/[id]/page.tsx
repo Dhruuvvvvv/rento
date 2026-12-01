@@ -1,10 +1,11 @@
 "use client";
 
-import { useState, Suspense } from "react";
+import { useState, useEffect, Suspense } from "react";
+import Link from "next/link";
 import { useParams, useSearchParams, useRouter } from "next/navigation";
 import { getListingById } from "@/lib/mock-data";
 import { computeBookingFinancials } from "@/lib/pricing";
-import { formatCurrency, formatDate, generateBookingId } from "@/lib/utils";
+import { formatCurrency, formatDate } from "@/lib/utils";
 import { useBookings } from "@/contexts/booking-context";
 import { useAuth } from "@/contexts/auth-context";
 import { useToast } from "@/components/ui/toast";
@@ -12,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import type { Booking } from "@/lib/types";
+import type { Listing } from "@/lib/types";
 import {
   CheckCircle2,
   ShieldCheck,
@@ -25,6 +26,7 @@ import {
   Receipt,
   MapPin,
   Calendar,
+  Loader2,
 } from "lucide-react";
 
 function BookingPageContent() {
@@ -37,20 +39,45 @@ function BookingPageContent() {
   const startDate = searchParams.get("start");
   const endDate = searchParams.get("end");
 
-  const listing = getListingById(listingId);
-  const { addBooking } = useBookings();
-  const { user } = useAuth();
+  const [listing, setListing] = useState<Listing | null>(() => getListingById(listingId) ?? null);
+  const [loadingListing, setLoadingListing] = useState<boolean>(() => !getListingById(listingId));
+
+  const { refreshBookings } = useBookings();
+  const { user, isLoading: authLoading } = useAuth();
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [notes, setNotes] = useState("");
   const [agreedRules, setAgreedRules] = useState(true);
   const [paymentMethod, setPaymentMethod] = useState<"UPI" | "CARD" | "NETBANKING">("UPI");
-  const [upiId, setUpiId] = useState("sneha@okaxis");
+  const [upiId, setUpiId] = useState("renter@okaxis");
   const [isProcessing, setIsProcessing] = useState(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const [bookingRef, setBookingRef] = useState("");
+  const [createdBookingDbId, setCreatedBookingDbId] = useState("");
   const [razorpayOrderId, setRazorpayOrderId] = useState("");
   const [razorpayPaymentId, setRazorpayPaymentId] = useState("");
+
+  useEffect(() => {
+    setLoadingListing(true);
+    fetch(`/api/listings/${listingId}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.listing) {
+          setListing(data.listing);
+        }
+      })
+      .catch(() => {})
+      .finally(() => setLoadingListing(false));
+  }, [listingId]);
+
+  if (loadingListing) {
+    return (
+      <div className="max-w-3xl mx-auto p-16 text-center space-y-3 text-muted-foreground">
+        <Loader2 className="w-7 h-7 animate-spin mx-auto text-primary" />
+        <p className="text-sm">Loading equipment details from database...</p>
+      </div>
+    );
+  }
 
   if (!listing || !startDate || !endDate) {
     return (
@@ -60,6 +87,33 @@ function BookingPageContent() {
           Please select valid rental dates on the listing page before proceeding.
         </p>
         <Button onClick={() => router.back()}>Go Back</Button>
+      </div>
+    );
+  }
+
+  if (!authLoading && !user) {
+    const returnUrl = `/booking/${listingId}?start=${encodeURIComponent(startDate)}&end=${encodeURIComponent(endDate)}`;
+    return (
+      <div className="max-w-xl mx-auto py-20 px-4 text-center space-y-5">
+        <div className="w-12 h-12 rounded-2xl bg-primary/10 text-primary flex items-center justify-center mx-auto">
+          <Lock className="w-6 h-6" />
+        </div>
+        <h1 className="text-2xl font-extrabold font-display text-foreground">
+          Sign in to Complete Your Booking
+        </h1>
+        <p className="text-sm text-muted-foreground">
+          Sign in with your account or Google to reserve{" "}
+          <span className="font-semibold text-foreground">{listing.title}</span>{" "}
+          with Rento Escrow protection.
+        </p>
+        <div className="flex justify-center gap-3 pt-2">
+          <Link href={`/login?next=${encodeURIComponent(returnUrl)}`}>
+            <Button className="font-bold px-6">Sign In to Book</Button>
+          </Link>
+          <Link href="/register">
+            <Button variant="outline" className="px-6">Create Account</Button>
+          </Link>
+        </div>
       </div>
     );
   }
@@ -90,12 +144,8 @@ function BookingPageContent() {
 
     setIsProcessing(true);
 
-    let createdBookingId = generateBookingId();
-    let orderId = `order_rzp_${Date.now().toString(36)}`;
-    let paymentId = `pay_rzp_${Date.now().toString(36)}`;
-
     try {
-      // 1. Create booking on server (validates dates & computes server-side totals)
+      // 1. Create booking on server (validates dates, availability, and computes server-side totals)
       const bookingRes = await fetch("/api/bookings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -104,86 +154,90 @@ function BookingPageContent() {
           listingId: listing.id,
           startDate,
           endDate,
-          quantity: 1,
-          notes,
+          renterNotes: notes,
         }),
       });
 
-      if (bookingRes.ok) {
-        const bData = await bookingRes.json();
-        if (bData?.booking?.bookingCode) {
-          createdBookingId = bData.booking.bookingCode;
-        } else if (bData?.booking?.id) {
-          createdBookingId = bData.booking.id;
-        }
+      const bData = await bookingRes.json().catch(() => ({}));
+      if (!bookingRes.ok || !bData?.booking?.id) {
+        const errMsg =
+          bData?.error || "Could not create booking. Please check dates and try again.";
+        setPaymentError(errMsg);
+        toast({
+          title: "Booking Failed",
+          description: errMsg,
+          variant: "error",
+        });
+        setIsProcessing(false);
+        return;
+      }
 
-        // 2. Create Razorpay Order
-        const orderRes = await fetch("/api/payments/razorpay/order", {
+      const dbBookingId: string = bData.booking.id;
+      const createdCode: string = bData.booking.bookingCode || dbBookingId;
+
+      // 2. Create Razorpay Order in database
+      const orderRes = await fetch("/api/payments/razorpay/order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ bookingId: dbBookingId }),
+      });
+
+      const oData = await orderRes.json().catch(() => ({}));
+      if (!orderRes.ok) {
+        const errMsg = oData?.error || "Failed to initialize payment order.";
+        setPaymentError(errMsg);
+        toast({ title: "Payment Order Error", description: errMsg, variant: "error" });
+        setIsProcessing(false);
+        return;
+      }
+
+      const orderId: string = oData.orderId || `order_${dbBookingId}`;
+      let paymentId: string = oData.sandboxPayload?.razorpay_payment_id || `pay_${dbBookingId}`;
+
+      // 3. Verify payment signature & capture escrow in database
+      if (oData.sandboxPayload) {
+        const verifyRes = await fetch("/api/payments/razorpay/verify", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "include",
-          body: JSON.stringify({ bookingId: bData.booking.id }),
+          body: JSON.stringify({
+            bookingId: dbBookingId,
+            ...oData.sandboxPayload,
+            method: `${paymentMethod} / Razorpay Escrow`,
+          }),
         });
 
-        if (orderRes.ok) {
-          const oData = await orderRes.json();
-          if (oData?.orderId) orderId = oData.orderId;
-          if (oData?.sandboxPayload) {
-            paymentId = oData.sandboxPayload.razorpay_payment_id || paymentId;
-            await fetch("/api/payments/razorpay/verify", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              credentials: "include",
-              body: JSON.stringify({
-                bookingId: bData.booking.id,
-                ...oData.sandboxPayload,
-                method: `${paymentMethod} / Razorpay Escrow`,
-              }),
-            }).catch(() => {});
-          }
+        if (!verifyRes.ok) {
+          const vData = await verifyRes.json().catch(() => ({}));
+          const errMsg = vData?.error || "Payment verification failed.";
+          setPaymentError(errMsg);
+          toast({ title: "Verification Failed", description: errMsg, variant: "error" });
+          setIsProcessing(false);
+          return;
         }
+        paymentId = oData.sandboxPayload.razorpay_payment_id || paymentId;
       }
+
+      await refreshBookings();
+      setCreatedBookingDbId(dbBookingId);
+      setBookingRef(createdCode);
+      setRazorpayOrderId(orderId);
+      setRazorpayPaymentId(paymentId);
+      setStep(3);
+
+      toast({
+        title: "Escrow Payment Captured",
+        description: `Booking ${createdCode} is saved in database and owner has been notified.`,
+        variant: "success",
+      });
     } catch {
-      // Fallback to local booking creation if unauthenticated in demo session
+      const errMsg = "Network error while processing booking. Please try again.";
+      setPaymentError(errMsg);
+      toast({ title: "Network Error", description: errMsg, variant: "error" });
+    } finally {
+      setIsProcessing(false);
     }
-
-    const newBooking: Booking = {
-      id: createdBookingId,
-      bookingCode: createdBookingId,
-      listingId: listing.id,
-      renterId: user?.id || "user-3",
-      ownerId: listing.ownerId,
-      startDate,
-      endDate,
-      totalDays: financials.totalDays,
-      subtotal: financials.subtotal,
-      discountAmount: financials.discountAmount,
-      serviceFee: financials.serviceFee,
-      rentalAmount: financials.rentalAmount,
-      deposit: financials.depositAmount,
-      depositAmount: financials.depositAmount,
-      totalAmount: financials.totalAmount,
-      status: "CONFIRMED",
-      paymentStatus: "CAPTURED",
-      depositStatus: "HELD",
-      notes,
-      createdAt: new Date().toISOString(),
-      listing,
-      renter: user || undefined,
-    };
-
-    addBooking(newBooking);
-    setBookingRef(createdBookingId);
-    setRazorpayOrderId(orderId);
-    setRazorpayPaymentId(paymentId);
-    setIsProcessing(false);
-    setStep(3);
-
-    toast({
-      title: "Escrow Payment Captured",
-      description: `Booking ${createdBookingId} is confirmed and owner has been notified.`,
-      variant: "success",
-    });
   };
 
   return (
@@ -593,7 +647,13 @@ function BookingPageContent() {
                 <Button
                   variant="outline"
                   className="h-11 px-6"
-                  onClick={() => router.push("/messages")}
+                  onClick={() =>
+                    router.push(
+                      `/messages?to=${encodeURIComponent(listing.ownerId)}&listingId=${encodeURIComponent(
+                        listing.id
+                      )}${createdBookingDbId ? `&bookingId=${encodeURIComponent(createdBookingDbId)}` : ""}`
+                    )
+                  }
                 >
                   Coordinate Handover
                 </Button>

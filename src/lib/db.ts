@@ -7,8 +7,23 @@ const globalForPrisma = globalThis as unknown as {
   pgPool: Pool | undefined;
 };
 
+function resolvePostgresUrl(): string | undefined {
+  const candidates = [
+    process.env.DATABASE_URL,
+    process.env.POSTGRES_URL,
+    process.env.DATABASE_URL_POOLED,
+    process.env.POSTGRES_PRISMA_URL,
+  ];
+  for (const url of candidates) {
+    if (url && (url.startsWith("postgres://") || url.startsWith("postgresql://"))) {
+      return url;
+    }
+  }
+  return process.env.DATABASE_URL || process.env.POSTGRES_URL;
+}
+
 function createPrismaClient() {
-  const connectionString = process.env.DATABASE_URL;
+  const connectionString = resolvePostgresUrl();
   const pool =
     globalForPrisma.pgPool ??
     new Pool({

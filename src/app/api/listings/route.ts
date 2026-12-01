@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { getSessionFromCookies } from "@/lib/auth";
+import { getSessionFromCookies, setSessionCookie } from "@/lib/auth";
 import { hasDateConflict, calculateDistanceKm } from "@/lib/pricing";
 import { mockListings, mockUsers, locationHubs } from "@/lib/mock-data";
 
@@ -211,14 +211,34 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const session = await getSessionFromCookies();
+    if (!session) {
+      return NextResponse.json(
+        { error: "Please sign in to publish a new equipment listing." },
+        { status: 401 }
+      );
+    }
+
+    const ownerRecord = await prisma.user.findUnique({
+      where: { id: session.id },
+    });
+    if (!ownerRecord) {
+      return NextResponse.json(
+        { error: "Your session is no longer valid. Please sign in again." },
+        { status: 401 }
+      );
+    }
+
     const body = await request.json();
 
-    // Normalize category slug/name
+    // Normalize category slug/name & condition
     const rawPrice = Number(body.pricePerDay ?? body.price ?? 0);
     const rawDeposit = Number(body.securityDeposit ?? body.deposit ?? 0);
+    const normalizedCondition =
+      body.condition === "EXCELLENT" ? "LIKE_NEW" : body.condition;
 
     const parsed = createListingSchema.safeParse({
       ...body,
+      condition: normalizedCondition,
       pricePerDay: rawPrice,
       securityDeposit: rawDeposit,
     });
@@ -234,7 +254,7 @@ export async function POST(request: NextRequest) {
     }
 
     const data = parsed.data;
-    const ownerId = session?.id || body.ownerId || "user-1";
+    const ownerId = ownerRecord.id;
 
     // Resolve city coordinates from hub if not explicitly supplied
     const hub = locationHubs.find(
@@ -324,6 +344,17 @@ export async function POST(request: NextRequest) {
 
       return listing;
     });
+
+    // If user was upgraded from RENTER to OWNER, refresh their session cookie
+    if (ownerRecord.role === "RENTER") {
+      await setSessionCookie({
+        id: ownerRecord.id,
+        email: ownerRecord.email,
+        name: ownerRecord.name,
+        role: "OWNER",
+        verificationStatus: ownerRecord.verificationStatus,
+      });
+    }
 
     return NextResponse.json(
       {

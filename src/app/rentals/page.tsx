@@ -429,7 +429,17 @@ export default function MyRentals() {
             </div>
 
             <div className="flex justify-end gap-2">
-              <Link href="/messages">
+              <Link
+                href={
+                  selectedBooking.listing?.ownerId
+                    ? `/messages?to=${encodeURIComponent(
+                        selectedBooking.listing.ownerId
+                      )}&listingId=${encodeURIComponent(
+                        selectedBooking.listingId
+                      )}&bookingId=${encodeURIComponent(selectedBooking.id)}`
+                    : "/messages"
+                }
+              >
                 <Button variant="outline" size="sm" className="gap-1.5">
                   <MessageSquare className="w-3.5 h-3.5" />
                   Message Owner

@@ -29,19 +29,23 @@ import { Modal } from "@/components/ui/modal";
 import { useAuth } from "@/contexts/auth-context";
 import { useBookings } from "@/contexts/booking-context";
 import { useToast } from "@/components/ui/toast";
-import { getListingsByOwner, mockPayouts, mockListings } from "@/lib/mock-data";
 import { formatCurrency, formatDateShort } from "@/lib/utils";
-import type { Listing, OwnerPayout } from "@/lib/types";
+import type { Booking, Listing, OwnerPayout } from "@/lib/types";
 
 export default function OwnerDashboard() {
-  const { user } = useAuth();
-  const { bookings, updateBookingStatus } = useBookings();
+  const { user, isLoading: authLoading } = useAuth();
+  const { updateBookingStatus } = useBookings();
   const { toast } = useToast();
 
-  const [listings, setListings] = useState<Listing[]>(() =>
-    getListingsByOwner("user-1")
-  );
-  const [payouts] = useState<OwnerPayout[]>(mockPayouts);
+  const [listings, setListings] = useState<Listing[]>([]);
+  const [bookings, setOwnerBookings] = useState<Booking[]>([]);
+  const [payouts, setPayouts] = useState<OwnerPayout[]>([]);
+  const [analytics, setAnalytics] = useState({
+    totalRentals: 0,
+    totalEarnings: 0,
+    avgRating: 0,
+  });
+  const [loadingOwner, setLoadingOwner] = useState(true);
   const [activeTab, setActiveTab] = useState<
     "listings" | "requests" | "payouts" | "customers"
   >("listings");
@@ -54,16 +58,48 @@ export default function OwnerDashboard() {
   const [blockEnd, setBlockEnd] = useState("");
   const [blockReason, setBlockReason] = useState("Personal Shoot / Maintenance");
 
-  useEffect(() => {
-    fetch("/api/owner", { credentials: "include" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (Array.isArray(data?.listings) && data.listings.length > 0) {
-          setListings(data.listings);
+  const loadOwnerStudio = async () => {
+    setLoadingOwner(true);
+    try {
+      const res = await fetch("/api/owner", { credentials: "include" });
+      if (res.ok) {
+        const data = await res.json();
+        setListings(Array.isArray(data?.listings) ? data.listings : []);
+        setOwnerBookings(Array.isArray(data?.bookings) ? data.bookings : []);
+        setPayouts(Array.isArray(data?.payouts) ? data.payouts : []);
+        if (data?.analytics) {
+          setAnalytics({
+            totalRentals: data.analytics.totalRentals || 0,
+            totalEarnings: data.analytics.totalEarnings || 0,
+            avgRating: data.analytics.avgRating || 0,
+          });
         }
-      })
-      .catch(() => {});
-  }, []);
+      }
+    } catch {
+      // Ignore network errors
+    } finally {
+      setLoadingOwner(false);
+    }
+  };
+
+  useEffect(() => {
+    if (user?.id) {
+      loadOwnerStudio();
+    } else if (!authLoading) {
+      setLoadingOwner(false);
+    }
+  }, [user?.id, authLoading]);
+
+  const handleOwnerBookingAction = async (
+    bookingId: string,
+    action: "APPROVE" | "REJECT" | "START_ACTIVE" | "COMPLETE" | "CANCEL"
+  ) => {
+    const ok = await updateBookingStatus(bookingId, action);
+    if (ok) {
+      await loadOwnerStudio();
+    }
+    return ok;
+  };
 
   const toggleAvailability = async (listing: Listing) => {
     const nextState = !listing.isAvailable;
@@ -142,10 +178,28 @@ export default function OwnerDashboard() {
     });
   };
 
-  const totalBookingsCount = listings.reduce(
-    (sum, l) => sum + (l.totalBookings || 0),
-    0
-  );
+  const totalBookingsCount = analytics.totalRentals || bookings.length;
+
+  if (!authLoading && !user) {
+    return (
+      <div className="max-w-xl mx-auto py-20 px-4 text-center space-y-5">
+        <h1 className="text-2xl font-extrabold font-display text-foreground">
+          Sign in to Open Owner Studio
+        </h1>
+        <p className="text-sm text-muted-foreground">
+          Manage your live equipment listings, approve incoming rental requests, and track payouts.
+        </p>
+        <div className="flex justify-center gap-3">
+          <Link href="/login?next=/owner">
+            <Button className="font-bold px-6">Sign In</Button>
+          </Link>
+          <Link href="/register">
+            <Button variant="outline" className="px-6">Create Account</Button>
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-background py-10 px-4 sm:px-6 lg:px-8">
@@ -193,10 +247,10 @@ export default function OwnerDashboard() {
             </CardHeader>
             <CardContent>
               <div className="text-3xl font-extrabold font-display tabular-nums">
-                {totalBookingsCount || 45}
+                {totalBookingsCount}
               </div>
               <p className="text-xs text-success font-medium mt-1">
-                100% undamaged return rate
+                {loadingOwner ? "Syncing..." : "Live PostgreSQL ledger"}
               </p>
             </CardContent>
           </Card>
@@ -210,10 +264,10 @@ export default function OwnerDashboard() {
             </CardHeader>
             <CardContent>
               <div className="text-3xl font-extrabold font-display text-primary tabular-nums">
-                ₹24,800
+                {formatCurrency(analytics.totalEarnings)}
               </div>
               <p className="text-xs text-muted-foreground mt-1">
-                Net after 5% escrow service fee
+                Confirmed &amp; completed bookings
               </p>
             </CardContent>
           </Card>
@@ -227,7 +281,7 @@ export default function OwnerDashboard() {
             </CardHeader>
             <CardContent>
               <div className="text-3xl font-extrabold font-display tabular-nums">
-                4.8★
+                {analytics.avgRating > 0 ? `${analytics.avgRating}★` : "New"}
               </div>
               <p className="text-xs text-muted-foreground mt-1">
                 Verified KYC Lender Status
@@ -430,7 +484,7 @@ export default function OwnerDashboard() {
                     <Button
                       size="sm"
                       onClick={async () => {
-                        await updateBookingStatus(b.id, "APPROVE");
+                        await handleOwnerBookingAction(b.id, "APPROVE");
                         toast({
                           title: "Booking Approved",
                           description: "Renter notified for equipment pickup.",
@@ -446,7 +500,7 @@ export default function OwnerDashboard() {
                       size="sm"
                       variant="outline"
                       onClick={async () => {
-                        await updateBookingStatus(b.id, "COMPLETE");
+                        await handleOwnerBookingAction(b.id, "COMPLETE");
                         toast({
                           title: "Rental Completed & Deposit Settled",
                           description: "Owner payout queued for settlement.",
@@ -460,7 +514,7 @@ export default function OwnerDashboard() {
                       size="sm"
                       variant="destructive"
                       onClick={async () => {
-                        await updateBookingStatus(b.id, "REJECT");
+                        await handleOwnerBookingAction(b.id, "REJECT");
                         toast({
                           title: "Request Declined",
                           description: "Escrow hold refunded to renter.",
