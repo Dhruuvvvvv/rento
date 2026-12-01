@@ -203,6 +203,10 @@ export default function ListingPage() {
           .slice(0, 3);
 
   const handleRequestBook = () => {
+    if (!isLoggedIn) {
+      router.push(`/login?next=${encodeURIComponent(`/listing/${listing.id}`)}`);
+      return;
+    }
     if (!startDate || !endDate || conflictDetected) return;
     router.push(`/booking/${listing.id}?start=${startDate}&end=${endDate}`);
   };

@@ -184,6 +184,8 @@ export function ListingBidPanel({
   ];
 
   const isOwnListing = Boolean(user?.id && user.id === listing.ownerId);
+  const requiresLogin = !authLoading && !isLoggedIn;
+  const loginHref = `/login?next=${encodeURIComponent(`/listing/${listing.id}`)}`;
 
   const handleSubmitBid = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -272,9 +274,9 @@ export function ListingBidPanel({
   };
 
   return (
-    <div className="sticky top-24 bg-card border border-border rounded-2xl p-6 shadow-lg space-y-5">
+    <div className="sticky top-20 bg-card border border-border rounded-2xl p-5 shadow-lg space-y-4 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto overscroll-contain">
       {/* Header Price Row */}
-      <div className="flex items-baseline justify-between pb-4 border-b border-border">
+      <div className="flex items-baseline justify-between pb-3 border-b border-border">
         <div>
           <span className="text-3xl font-extrabold font-display text-foreground tabular-nums">
             {formatCurrency(basePrice)}
@@ -321,6 +323,22 @@ export function ListingBidPanel({
             <Gavel className="w-3.5 h-3.5" />
             Make an Offer / Bid
           </button>
+        </div>
+      )}
+
+      {/* Login Gate Banner for Guests */}
+      {requiresLogin && (
+        <div className="rounded-xl border border-primary/30 bg-primary/5 p-3.5 flex items-start gap-2.5 text-xs">
+          <Lock className="w-4 h-4 text-primary shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <p className="font-bold text-foreground">
+              Sign in required to book or place a bid
+            </p>
+            <p className="text-muted-foreground">
+              Only verified signed-in members can place orders or negotiate
+              offers through Rento Escrow.
+            </p>
+          </div>
         </div>
       )}
 
@@ -525,13 +543,33 @@ export function ListingBidPanel({
             </div>
           )}
 
-          <Button
-            className="w-full h-12 text-base font-bold"
-            onClick={onInstantBook}
-            disabled={!startDate || !endDate || conflictDetected}
-          >
-            Request to Book
-          </Button>
+          {requiresLogin ? (
+            <div className="space-y-2">
+              <Button asChild className="w-full h-11 text-sm font-bold gap-2">
+                <Link href={loginHref}>
+                  <Lock className="w-4 h-4" />
+                  Sign In to Book Equipment
+                </Link>
+              </Button>
+              <p className="text-[11px] text-center text-muted-foreground">
+                New to Rento?{" "}
+                <Link
+                  href="/register"
+                  className="text-primary font-semibold hover:underline"
+                >
+                  Create a free account
+                </Link>
+              </p>
+            </div>
+          ) : (
+            <Button
+              className="w-full h-11 text-sm font-bold"
+              onClick={onInstantBook}
+              disabled={!startDate || !endDate || conflictDetected || isOwnListing}
+            >
+              {isOwnListing ? "Cannot Book Own Listing" : "Request to Book"}
+            </Button>
+          )}
         </>
       )}
 
@@ -692,33 +730,56 @@ export function ListingBidPanel({
             </div>
           )}
 
-          <Button
-            type="submit"
-            disabled={
-              submittingBid ||
-              isOwnListing ||
-              !startDate ||
-              !endDate ||
-              conflictDetected ||
-              !validBidRate
-            }
-            className="w-full h-12 text-sm font-bold gap-2 bg-[#D95D39] hover:bg-[#b84c2c] text-white"
-          >
-            {submittingBid ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <Gavel className="w-4 h-4" />
-            )}
-            {isOwnListing
-              ? "Cannot Bid on Own Listing"
-              : submittingBid
-              ? "Submitting Offer..."
-              : `Submit Offer (${
-                  validBidRate
-                    ? `${formatCurrency(numericBidRate)}/day`
-                    : "Enter Rate"
-                })`}
-          </Button>
+          {requiresLogin ? (
+            <div className="space-y-2">
+              <Button
+                asChild
+                className="w-full h-11 text-sm font-bold gap-2 bg-[#D95D39] hover:bg-[#b84c2c] text-white"
+              >
+                <Link href={loginHref}>
+                  <Lock className="w-4 h-4" />
+                  Sign In to Place a Bid
+                </Link>
+              </Button>
+              <p className="text-[11px] text-center text-muted-foreground">
+                New to Rento?{" "}
+                <Link
+                  href="/register"
+                  className="text-primary font-semibold hover:underline"
+                >
+                  Create a free account
+                </Link>
+              </p>
+            </div>
+          ) : (
+            <Button
+              type="submit"
+              disabled={
+                submittingBid ||
+                isOwnListing ||
+                !startDate ||
+                !endDate ||
+                conflictDetected ||
+                !validBidRate
+              }
+              className="w-full h-11 text-sm font-bold gap-2 bg-[#D95D39] hover:bg-[#b84c2c] text-white"
+            >
+              {submittingBid ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Gavel className="w-4 h-4" />
+              )}
+              {isOwnListing
+                ? "Cannot Bid on Own Listing"
+                : submittingBid
+                ? "Submitting Offer..."
+                : `Submit Offer (${
+                    validBidRate
+                      ? `${formatCurrency(numericBidRate)}/day`
+                      : "Enter Rate"
+                  })`}
+            </Button>
+          )}
         </form>
       )}
 
