@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { cookies } from "next/headers";
 import { prisma } from "@/lib/db";
-import { setSessionCookie } from "@/lib/auth";
+import { SESSION_COOKIE_NAME, signSessionToken } from "@/lib/auth";
 
 const OAUTH_STATE_COOKIE = "rento_oauth_state";
 
@@ -168,7 +168,7 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    await setSessionCookie({
+    const token = await signSessionToken({
       id: userRecord.id,
       email: userRecord.email,
       name: userRecord.name,
@@ -183,7 +183,15 @@ export async function GET(request: NextRequest) {
         ? "/owner"
         : "/browse";
 
-    return NextResponse.redirect(new URL(destination, origin));
+    const response = NextResponse.redirect(new URL(destination, origin));
+    response.cookies.set(SESSION_COOKIE_NAME, token, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/",
+      maxAge: 60 * 60 * 24 * 7,
+    });
+    return response;
   } catch (error) {
     console.error("GET /api/auth/google/callback error:", error);
     return loginErrorUrl("google_server_error");

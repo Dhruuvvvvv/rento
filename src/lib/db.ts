@@ -9,9 +9,10 @@ const globalForPrisma = globalThis as unknown as {
 
 function resolvePostgresUrl(): string | undefined {
   const candidates = [
+    process.env.DATABASE_URL_POOLED,
     process.env.DATABASE_URL,
     process.env.POSTGRES_URL,
-    process.env.DATABASE_URL_POOLED,
+    process.env.PRISMA_DATABASE_URL,
     process.env.POSTGRES_PRISMA_URL,
   ];
   for (const url of candidates) {
@@ -19,30 +20,37 @@ function resolvePostgresUrl(): string | undefined {
       return url;
     }
   }
-  return process.env.DATABASE_URL || process.env.POSTGRES_URL;
+  return (
+    process.env.DATABASE_URL ||
+    process.env.POSTGRES_URL ||
+    process.env.DATABASE_URL_POOLED ||
+    process.env.PRISMA_DATABASE_URL
+  );
 }
 
 function createPrismaClient() {
   const connectionString = resolvePostgresUrl();
+  const needsSsl =
+    Boolean(connectionString) &&
+    !connectionString!.includes("localhost") &&
+    !connectionString!.includes("127.0.0.1");
+
   const pool =
     globalForPrisma.pgPool ??
     new Pool({
       connectionString,
-      max: 10,
-      idleTimeoutMillis: 30000,
+      max: 5,
+      idleTimeoutMillis: 20000,
+      connectionTimeoutMillis: 10000,
+      ...(needsSsl ? { ssl: { rejectUnauthorized: false } } : {}),
     });
 
-  if (process.env.NODE_ENV !== "production") {
-    globalForPrisma.pgPool = pool;
-  }
+  globalForPrisma.pgPool = pool;
 
   const adapter = new PrismaPg(pool);
   return new PrismaClient({ adapter });
 }
 
 export const prisma = globalForPrisma.prisma ?? createPrismaClient();
-
-if (process.env.NODE_ENV !== "production") {
-  globalForPrisma.prisma = prisma;
-}
+globalForPrisma.prisma = prisma;
 
