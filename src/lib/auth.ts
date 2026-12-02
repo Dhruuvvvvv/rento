@@ -11,7 +11,10 @@ export const SESSION_COOKIE_NAME = "rento_session";
 let devFallbackSecret: string | null = null;
 
 const getJwtSecret = (): Uint8Array => {
-  const secret = process.env.JWT_SECRET || process.env.NEXTAUTH_SECRET;
+  const secret =
+    process.env.JWT_SECRET ||
+    process.env.JWT_Secret ||
+    process.env.NEXTAUTH_SECRET;
   if (secret && secret.length >= 32) {
     return new TextEncoder().encode(secret);
   }

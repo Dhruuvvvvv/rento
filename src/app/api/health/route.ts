@@ -8,7 +8,11 @@ export async function GET() {
     POSTGRES_URL: Boolean(process.env.POSTGRES_URL),
     DATABASE_URL_POOLED: Boolean(process.env.DATABASE_URL_POOLED),
     PRISMA_DATABASE_URL: Boolean(process.env.PRISMA_DATABASE_URL),
-    JWT_SECRET: Boolean(process.env.JWT_SECRET),
+    JWT_SECRET: Boolean(
+      process.env.JWT_SECRET ||
+        process.env.JWT_Secret ||
+        process.env.NEXTAUTH_SECRET
+    ),
     GOOGLE_CLIENT_ID: Boolean(process.env.GOOGLE_CLIENT_ID),
     GOOGLE_CLIENT_SECRET: Boolean(process.env.GOOGLE_CLIENT_SECRET),
     CLOUDINARY_CLOUD_NAME: Boolean(process.env.CLOUDINARY_CLOUD_NAME),
