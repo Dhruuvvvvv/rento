@@ -131,11 +131,18 @@ function MessagesPageContent() {
 
   // Initial load & when activePeerId changes
   useEffect(() => {
-    if (user?.id) {
-      fetchInbox(activePeerId || initialPeerId, false);
-    } else if (!authLoading) {
-      setLoading(false);
-    }
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      if (user?.id) {
+        void fetchInbox(activePeerId || initialPeerId, false);
+      } else if (!authLoading) {
+        setLoading(false);
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, [user?.id, authLoading, activePeerId, initialPeerId, fetchInbox]);
 
   // Mark incoming messages as read when opening a thread

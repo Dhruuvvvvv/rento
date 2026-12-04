@@ -1,11 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import {
-  checkRateLimit,
-  getClientIp,
-  getSessionFromCookies,
-  isValidOrigin,
-} from "@/lib/auth";
+import { checkRateLimit, getClientIp, isValidOrigin } from "@/lib/auth";
+import { getActiveSession } from "@/lib/session";
 import type { BidSortMode } from "@/lib/bidding";
 import {
   createBidRecord,
@@ -35,7 +31,7 @@ export async function GET(
 ) {
   try {
     const { id } = await context.params;
-    const session = await getSessionFromCookies();
+    const session = await getActiveSession();
     const { searchParams } = new URL(request.url);
     const rawSort = searchParams.get("sortBy") || "score";
     const sortBy: BidSortMode = ["score", "price", "rating", "newest"].includes(
@@ -83,7 +79,7 @@ export async function POST(
       );
     }
 
-    const session = await getSessionFromCookies();
+    const session = await getActiveSession();
     if (!session) {
       return NextResponse.json(
         { error: "Please sign in to submit an offer or bid." },
@@ -142,7 +138,7 @@ export async function PATCH(
       );
     }
 
-    const session = await getSessionFromCookies();
+    const session = await getActiveSession();
     if (!session) {
       return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
     }

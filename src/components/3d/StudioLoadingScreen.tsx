@@ -28,10 +28,15 @@ export function StudioLoadingScreen() {
     ).matches;
 
     if (prefersReduced) {
-      setProgress(100);
-      setExiting(true);
-      const t = window.setTimeout(() => setVisible(false), 240);
-      return () => window.clearTimeout(t);
+      const t1 = window.setTimeout(() => {
+        setProgress(100);
+        setExiting(true);
+      }, 0);
+      const t2 = window.setTimeout(() => setVisible(false), 240);
+      return () => {
+        window.clearTimeout(t1);
+        window.clearTimeout(t2);
+      };
     }
 
     const durationMs = 1150;

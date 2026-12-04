@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { getSessionFromCookies } from "@/lib/auth";
+import { getActiveSession } from "@/lib/session";
 import { calculateRefundBreakdown } from "@/lib/pricing";
 import { getFallbackBookingById } from "@/lib/bid-store";
 
@@ -37,12 +37,12 @@ export async function GET(
   _request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  try {
-    const session = await getSessionFromCookies();
-    if (!session) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+  const session = await getActiveSession();
+  if (!session) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
 
+  try {
     const { id } = await context.params;
     const booking = await prisma.booking.findFirst({
       where: {
@@ -63,9 +63,22 @@ export async function GET(
     });
 
     if (!booking) {
-      const fallback = getFallbackBookingById(id);
-      if (fallback) {
-        return NextResponse.json({ booking: fallback });
+      if (process.env.NODE_ENV !== "production") {
+        const fallback = getFallbackBookingById(id);
+        if (fallback) {
+          const isFallbackParticipant =
+            session.role === "ADMIN" ||
+            fallback.renterId === session.id ||
+            fallback.ownerId === session.id ||
+            fallback.listing?.ownerId === session.id;
+          if (!isFallbackParticipant) {
+            return NextResponse.json(
+              { error: "Forbidden: You do not have access to this booking." },
+              { status: 403 }
+            );
+          }
+          return NextResponse.json({ booking: fallback });
+        }
       }
       return NextResponse.json({ error: "Booking not found" }, { status: 404 });
     }
@@ -91,10 +104,19 @@ export async function GET(
       },
     });
   } catch (error) {
-    const { id } = await context.params;
-    const fallback = getFallbackBookingById(id);
-    if (fallback) {
-      return NextResponse.json({ booking: fallback });
+    if (process.env.NODE_ENV !== "production") {
+      const { id } = await context.params;
+      const fallback = getFallbackBookingById(id);
+      if (fallback) {
+        const isFallbackParticipant =
+          session.role === "ADMIN" ||
+          fallback.renterId === session.id ||
+          fallback.ownerId === session.id ||
+          fallback.listing?.ownerId === session.id;
+        if (isFallbackParticipant) {
+          return NextResponse.json({ booking: fallback });
+        }
+      }
     }
     console.error("GET /api/bookings/[id] error:", error);
     return NextResponse.json(
@@ -109,7 +131,7 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const session = await getSessionFromCookies();
+    const session = await getActiveSession();
     if (!session) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
@@ -144,9 +166,22 @@ export async function PATCH(
     });
 
     if (!booking) {
-      const fallback = getFallbackBookingById(id);
-      if (fallback) {
-        return NextResponse.json({ booking: fallback });
+      if (process.env.NODE_ENV !== "production") {
+        const fallback = getFallbackBookingById(id);
+        if (fallback) {
+          const isFallbackParticipant =
+            session.role === "ADMIN" ||
+            fallback.renterId === session.id ||
+            fallback.ownerId === session.id ||
+            fallback.listing?.ownerId === session.id;
+          if (!isFallbackParticipant) {
+            return NextResponse.json(
+              { error: "Forbidden: You do not have permission to modify this booking." },
+              { status: 403 }
+            );
+          }
+          return NextResponse.json({ booking: fallback });
+        }
       }
       return NextResponse.json({ error: "Booking not found" }, { status: 404 });
     }
@@ -364,7 +399,7 @@ export async function PATCH(
         });
 
         const gross = booking.rentalAmount + deduction;
-        const platformFee = Math.round(gross * 0.08);
+        const platformFee = Math.round(gross * 0.05);
         const netAmount = gross - platformFee;
 
         await tx.ownerPayout.upsert({

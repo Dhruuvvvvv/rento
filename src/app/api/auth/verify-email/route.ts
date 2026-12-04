@@ -54,6 +54,14 @@ export async function POST(request: NextRequest) {
     }
 
     const updatedUser = await prisma.$transaction(async (tx) => {
+      const tokenUpdate = await tx.passwordResetToken.updateMany({
+        where: { id: record.id, usedAt: null },
+        data: { usedAt: new Date() },
+      });
+      if (tokenUpdate.count !== 1) {
+        return null;
+      }
+
       const user = await tx.user.update({
         where: { id: record.userId },
         data: {
@@ -61,13 +69,15 @@ export async function POST(request: NextRequest) {
         },
       });
 
-      await tx.passwordResetToken.update({
-        where: { id: record.id },
-        data: { usedAt: new Date() },
-      });
-
       return user;
     });
+
+    if (!updatedUser) {
+      return NextResponse.json(
+        { error: "This verification token has already been used." },
+        { status: 400 }
+      );
+    }
 
     if (session && session.id === updatedUser.id) {
       await setSessionCookie({

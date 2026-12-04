@@ -1,11 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import {
-  getSessionFromCookies,
-  checkRateLimit,
-  getClientIp,
-} from "@/lib/auth";
+import { checkRateLimit, getClientIp } from "@/lib/auth";
+import { getActiveSession } from "@/lib/session";
 
 const sendMessageSchema = z.object({
   receiverId: z.string().min(1, "Recipient is required"),
@@ -29,7 +26,7 @@ const USER_SELECT = {
 
 export async function GET(request: NextRequest) {
   try {
-    const session = await getSessionFromCookies();
+    const session = await getActiveSession();
     if (!session) {
       return NextResponse.json(
         { error: "Please sign in to view messages.", threads: [], messages: [] },
@@ -166,7 +163,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const session = await getSessionFromCookies();
+    const session = await getActiveSession();
     if (!session) {
       return NextResponse.json(
         { error: "Please sign in to send messages." },
@@ -232,9 +229,20 @@ export async function POST(request: NextRequest) {
     if (bookingId) {
       const exists = await prisma.booking.findUnique({
         where: { id: bookingId },
-        select: { id: true },
+        select: {
+          id: true,
+          renterId: true,
+          listing: { select: { ownerId: true } },
+        },
       });
-      if (exists) validBookingId = exists.id;
+      if (
+        exists &&
+        (session.role === "ADMIN" ||
+          exists.renterId === senderId ||
+          exists.listing.ownerId === senderId)
+      ) {
+        validBookingId = exists.id;
+      }
     }
 
     const message = await prisma.$transaction(async (tx) => {
@@ -288,7 +296,7 @@ export async function POST(request: NextRequest) {
 
 export async function PATCH(request: NextRequest) {
   try {
-    const session = await getSessionFromCookies();
+    const session = await getActiveSession();
     if (!session) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }

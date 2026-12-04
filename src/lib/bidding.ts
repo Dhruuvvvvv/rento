@@ -2,6 +2,7 @@ import {
   calculateBookingBreakdown,
   computeBookingFinancials,
   hasDateConflict,
+  normalizeUtcDate,
   type DateRangeBlock,
   type PricingBreakdown,
 } from "@/lib/pricing";
@@ -353,11 +354,17 @@ export function validateBidSubmission(
 
   const start = new Date(input.startDate);
   const end = new Date(input.endDate);
-  if (isNaN(start.getTime()) || isNaN(end.getTime()) || end < start) {
+  const todayUtc = normalizeUtcDate(new Date());
+  if (
+    isNaN(start.getTime()) ||
+    isNaN(end.getTime()) ||
+    end < start ||
+    normalizeUtcDate(start) < todayUtc
+  ) {
     return {
       valid: false,
       code: "INVALID_DATES",
-      error: "Please select a valid start and end date range.",
+      error: "Please select a valid upcoming start and end date range.",
       effectiveMinBid,
     };
   }

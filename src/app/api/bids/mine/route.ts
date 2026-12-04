@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { getSessionFromCookies } from "@/lib/auth";
+import { getActiveSession } from "@/lib/session";
 import { listBidsForRenter } from "@/lib/bid-store";
 
 export async function GET() {
   try {
-    const session = await getSessionFromCookies();
+    const session = await getActiveSession();
     if (!session) {
       return NextResponse.json({ bids: [] }, { status: 200 });
     }

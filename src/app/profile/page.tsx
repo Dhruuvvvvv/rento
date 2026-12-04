@@ -136,11 +136,15 @@ export default function ProfilePage() {
               </Badge>
               {profileUser.verificationStatus === "VERIFIED" ? (
                 <Badge variant="success" className="gap-1">
-                  <ShieldCheck className="w-3.5 h-3.5" /> KYC Verified
+                  <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" /> KYC Verified
+                </Badge>
+              ) : profileUser.verificationStatus === "PENDING" ? (
+                <Badge variant="warning" className="gap-1">
+                  <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" /> KYC Under Review
                 </Badge>
               ) : (
                 <Button size="sm" variant="outline" onClick={handleVerifyKyc}>
-                  Complete Instant KYC
+                  Request KYC Verification
                 </Button>
               )}
             </div>

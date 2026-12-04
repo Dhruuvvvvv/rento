@@ -17,7 +17,8 @@ import {
   generateSecureToken,
   hashToken,
 } from "@/lib/auth";
-import { detectSafeImageType } from "@/lib/image-validation";
+import { detectSafeImageType, isSafeImageUrl } from "@/lib/image-validation";
+import { validateBidSubmission } from "@/lib/bidding";
 
 describe("Rento 2.0 — Pricing, Date Conflict & Cancellation Engine", () => {
   it("calculates rental days accurately with minimum 1 day", () => {
@@ -183,5 +184,35 @@ describe("Rento 2.0 — Security, Auth & Razorpay HMAC Verification", () => {
     expect(detectSafeImageType(jpgHeader)).toEqual({ ext: "jpg", mime: "image/jpeg" });
     expect(detectSafeImageType(htmlPayload)).toBeNull();
     expect(detectSafeImageType(svgPayload)).toBeNull();
+  });
+
+  it("validates safe image URLs and blocks XSS schemes and path traversal", () => {
+    expect(isSafeImageUrl("https://images.unsplash.com/photo-123")).toBe(true);
+    expect(isSafeImageUrl("/uploads/item-12345.jpg")).toBe(true);
+    expect(isSafeImageUrl("/images/hero.webp")).toBe(true);
+
+    expect(isSafeImageUrl("javascript:alert(1)")).toBe(false);
+    expect(isSafeImageUrl("data:text/html,<script>alert(1)</script>")).toBe(false);
+    expect(isSafeImageUrl("http://insecure.example.com/a.jpg")).toBe(false);
+    expect(isSafeImageUrl("/uploads/../etc/passwd")).toBe(false);
+    expect(isSafeImageUrl("/uploads/..\\secret.png")).toBe(false);
+    expect(isSafeImageUrl("")).toBe(false);
+  });
+
+  it("rejects bids with start dates in the past", () => {
+    const res = validateBidSubmission({
+      listingOwnerId: "owner-1",
+      renterId: "renter-1",
+      allowBidding: true,
+      isAvailable: true,
+      basePrice: 1000,
+      minBidDailyRate: 700,
+      proposedDailyRate: 900,
+      startDate: "2020-01-01",
+      endDate: "2020-01-03",
+      existingBlocks: [],
+    });
+    expect(res.valid).toBe(false);
+    expect(res.code).toBe("INVALID_DATES");
   });
 });

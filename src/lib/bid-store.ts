@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import {
   calculateCompositeBidScore,
@@ -243,7 +244,7 @@ export function markFallbackBookingPaid(
     amount: booking.totalAmount,
     currency: "INR",
     status: "COMPLETED",
-    paymentProvider: "RAZORPAY",
+    paymentProvider: "DUMMY_INSTANT",
     method: paymentMeta.method,
     transactionId: `TXN-${booking.bookingCode || booking.id}`,
     razorpayOrderId: paymentMeta.orderId,
@@ -1086,157 +1087,190 @@ export async function applyBidAction(params: {
       }
 
       if (payload.action === "ACCEPT") {
-        const txResult = await prisma.$transaction(async (tx) => {
-          const freshListing = await tx.listing.findUnique({
-            where: { id: existing.listingId },
-            include: {
-              availabilityBlocks: true,
-              bookings: {
-                where: { status: { in: ["APPROVED", "CONFIRMED", "ACTIVE"] } },
-              },
-            },
-          });
+        const txResult = await prisma.$transaction(
+          async (tx) => {
+            const freshBid = await tx.bid.findUnique({
+              where: { id: existing.id },
+              select: { status: true },
+            });
+            if (!freshBid || !["PENDING", "COUNTERED"].includes(freshBid.status)) {
+              throw new Error("BID_NOT_ACTIVE");
+            }
 
-          if (!freshListing) throw new Error("LISTING_NOT_FOUND");
-
-          const blocks = [
-            ...freshListing.availabilityBlocks.map((b) => ({
-              startDate: b.startDate,
-              endDate: b.endDate,
-            })),
-            ...freshListing.bookings.map((b) => ({
-              startDate: b.startDate,
-              endDate: b.endDate,
-            })),
-          ];
-
-          if (hasDateConflict(existing.startDate, existing.endDate, blocks)) {
-            throw new Error("DATE_CONFLICT");
-          }
-
-          const agreedRate = existing.proposedDailyRate;
-          const escrow = calculateNegotiatedEscrow({
-            agreedDailyRate: agreedRate,
-            securityDeposit: freshListing.securityDeposit,
-            startDate: existing.startDate,
-            endDate: existing.endDate,
-            baseDailyRate: freshListing.pricePerDay,
-          });
-
-          const bookingCode = generateBookingId();
-          const createdBooking = await tx.booking.create({
-            data: {
-              bookingCode,
-              listingId: freshListing.id,
-              renterId: existing.renterId,
-              startDate: existing.startDate,
-              endDate: existing.endDate,
-              daysCount: escrow.daysCount,
-              rentalAmount: escrow.rentalAmount,
-              serviceFee: escrow.serviceFee,
-              depositAmount: escrow.depositAmount,
-              totalAmount: escrow.totalAmount,
-              bidId: existing.id,
-              negotiatedDailyRate: agreedRate,
-              status: "PENDING",
-              depositStatus: "PENDING",
-              renterNotes: existing.renterNote,
-              ownerNotes: `Accepted negotiated bid at ₹${agreedRate.toLocaleString("en-IN")}/day (Base ₹${freshListing.pricePerDay}/day).`,
-            },
-            include: { listing: true, renter: true },
-          });
-
-          const acceptedBid = await tx.bid.update({
-            where: { id: existing.id },
-            data: {
-              status: "ACCEPTED",
-              eventualDailyRate: agreedRate,
-              bookingId: createdBooking.id,
-              ownerMessage:
-                payload.ownerMessage?.trim() ||
-                `Bid accepted at ₹${agreedRate.toLocaleString("en-IN")}/day. Complete Razorpay escrow checkout to confirm handover.`,
-            },
-          });
-
-          await tx.bookingItem.create({
-            data: {
-              bookingId: createdBooking.id,
-              listingId: freshListing.id,
-              name: freshListing.title,
-              quantity: 1,
-              pricePerDay: agreedRate,
-              days: escrow.daysCount,
-              subtotal: escrow.rentalAmount,
-            },
-          });
-
-          await tx.availabilityBlock.create({
-            data: {
-              listingId: freshListing.id,
-              bookingId: createdBooking.id,
-              startDate: existing.startDate,
-              endDate: existing.endDate,
-              reason: "BOOKED",
-            },
-          });
-
-          // Mark overlapping competing active bids as OUTBID
-          const competing = await tx.bid.findMany({
-            where: {
-              listingId: freshListing.id,
-              id: { not: existing.id },
-              status: { in: ["PENDING", "COUNTERED"] },
-            },
-          });
-
-          const overlapping = competing.filter((other) =>
-            hasDateConflict(other.startDate, other.endDate, [
-              { startDate: existing.startDate, endDate: existing.endDate },
-            ])
-          );
-
-          for (const other of overlapping) {
-            await tx.bid.update({
-              where: { id: other.id },
-              data: {
-                status: "OUTBID",
-                ownerMessage:
-                  "Another competing bid was accepted for these dates.",
+            const freshListing = await tx.listing.findUnique({
+              where: { id: existing.listingId },
+              include: {
+                availabilityBlocks: true,
+                bookings: {
+                  where: { status: { in: ["APPROVED", "CONFIRMED", "ACTIVE"] } },
+                },
               },
             });
+
+            if (!freshListing) throw new Error("LISTING_NOT_FOUND");
+
+            const blocks = [
+              ...freshListing.availabilityBlocks.map((b) => ({
+                startDate: b.startDate,
+                endDate: b.endDate,
+              })),
+              ...freshListing.bookings.map((b) => ({
+                startDate: b.startDate,
+                endDate: b.endDate,
+              })),
+            ];
+
+            if (hasDateConflict(existing.startDate, existing.endDate, blocks)) {
+              throw new Error("DATE_CONFLICT");
+            }
+
+            const agreedRate = existing.proposedDailyRate;
+            const escrow = calculateNegotiatedEscrow({
+              agreedDailyRate: agreedRate,
+              securityDeposit: freshListing.securityDeposit,
+              startDate: existing.startDate,
+              endDate: existing.endDate,
+              baseDailyRate: freshListing.pricePerDay,
+            });
+
+            const bookingCode = generateBookingId();
+            const createdBooking = await tx.booking.create({
+              data: {
+                bookingCode,
+                listingId: freshListing.id,
+                renterId: existing.renterId,
+                startDate: existing.startDate,
+                endDate: existing.endDate,
+                daysCount: escrow.daysCount,
+                rentalAmount: escrow.rentalAmount,
+                serviceFee: escrow.serviceFee,
+                depositAmount: escrow.depositAmount,
+                totalAmount: escrow.totalAmount,
+                bidId: existing.id,
+                negotiatedDailyRate: agreedRate,
+                status: "PENDING",
+                depositStatus: "PENDING",
+                renterNotes: existing.renterNote,
+                ownerNotes: `Accepted negotiated bid at ₹${agreedRate.toLocaleString("en-IN")}/day (Base ₹${freshListing.pricePerDay}/day).`,
+              },
+              include: {
+                listing: true,
+                renter: {
+                  select: {
+                    id: true,
+                    name: true,
+                    email: true,
+                    phone: true,
+                    role: true,
+                    rating: true,
+                    totalReviews: true,
+                    verificationStatus: true,
+                    avatarUrl: true,
+                    city: true,
+                    createdAt: true,
+                  },
+                },
+              },
+            });
+
+            const acceptedBid = await tx.bid.update({
+              where: { id: existing.id },
+              data: {
+                status: "ACCEPTED",
+                eventualDailyRate: agreedRate,
+                bookingId: createdBooking.id,
+                ownerMessage:
+                  payload.ownerMessage?.trim() ||
+                  `Bid accepted at ₹${agreedRate.toLocaleString("en-IN")}/day. Complete Razorpay escrow checkout to confirm handover.`,
+              },
+            });
+
+            await tx.bookingItem.create({
+              data: {
+                bookingId: createdBooking.id,
+                listingId: freshListing.id,
+                name: freshListing.title,
+                quantity: 1,
+                pricePerDay: agreedRate,
+                days: escrow.daysCount,
+                subtotal: escrow.rentalAmount,
+              },
+            });
+
+            await tx.availabilityBlock.create({
+              data: {
+                listingId: freshListing.id,
+                bookingId: createdBooking.id,
+                startDate: existing.startDate,
+                endDate: existing.endDate,
+                reason: "BOOKED",
+              },
+            });
+
+            await tx.listing.update({
+              where: { id: freshListing.id },
+              data: { totalBookings: { increment: 1 } },
+            });
+
+            // Mark overlapping competing active bids as OUTBID
+            const competing = await tx.bid.findMany({
+              where: {
+                listingId: freshListing.id,
+                id: { not: existing.id },
+                status: { in: ["PENDING", "COUNTERED"] },
+              },
+            });
+
+            const overlapping = competing.filter((other) =>
+              hasDateConflict(other.startDate, other.endDate, [
+                { startDate: existing.startDate, endDate: existing.endDate },
+              ])
+            );
+
+            for (const other of overlapping) {
+              await tx.bid.update({
+                where: { id: other.id },
+                data: {
+                  status: "OUTBID",
+                  ownerMessage:
+                    "Another competing bid was accepted for these dates.",
+                },
+              });
+
+              await tx.notification.create({
+                data: {
+                  userId: other.renterId,
+                  type: "BID_OUTBID",
+                  title: `Outbid on ${freshListing.title}`,
+                  message: `Another bid was selected for overlapping dates on "${freshListing.title}". Browse similar equipment or try different dates.`,
+                  link: `/browse?category=${encodeURIComponent(freshListing.category)}`,
+                  listingId: freshListing.id,
+                  bidId: other.id,
+                },
+              });
+            }
 
             await tx.notification.create({
               data: {
-                userId: other.renterId,
-                type: "BID_OUTBID",
-                title: `Outbid on ${freshListing.title}`,
-                message: `Another bid was selected for overlapping dates on "${freshListing.title}". Browse similar equipment or try different dates.`,
-                link: `/browse?category=${encodeURIComponent(freshListing.category)}`,
+                userId: existing.renterId,
+                type: "BID_ACCEPTED",
+                title: `Bid Accepted! ₹${agreedRate.toLocaleString("en-IN")}/day Locked`,
+                message: `Your offer for "${freshListing.title}" was accepted. Complete Razorpay escrow checkout (₹${escrow.totalAmount.toLocaleString("en-IN")}) now.`,
+                link: `/booking/${createdBooking.id}`,
                 listingId: freshListing.id,
-                bidId: other.id,
+                bidId: acceptedBid.id,
+                targetRate: agreedRate,
               },
             });
-          }
 
-          await tx.notification.create({
-            data: {
-              userId: existing.renterId,
-              type: "BID_ACCEPTED",
-              title: `Bid Accepted! ₹${agreedRate.toLocaleString("en-IN")}/day Locked`,
-              message: `Your offer for "${freshListing.title}" was accepted. Complete Razorpay escrow checkout (₹${escrow.totalAmount.toLocaleString("en-IN")}) now.`,
-              link: `/booking/${createdBooking.id}`,
-              listingId: freshListing.id,
-              bidId: acceptedBid.id,
-              targetRate: agreedRate,
-            },
-          });
-
-          return {
-            bid: acceptedBid,
-            booking: createdBooking,
-            outbidCount: overlapping.length,
-          };
-        });
+            return {
+              bid: acceptedBid,
+              booking: createdBooking,
+              outbidCount: overlapping.length,
+            };
+          },
+          { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+        );
 
         return {
           ok: true,
@@ -1285,7 +1319,17 @@ export async function applyBidAction(params: {
         error: "Dates are no longer available due to another confirmed booking.",
       };
     }
-    // Fall through to offline fallback store
+    if (msg === "BID_NOT_ACTIVE") {
+      return {
+        ok: false,
+        status: 409,
+        error: "This bid is no longer active.",
+      };
+    }
+    if (process.env.NODE_ENV === "production") {
+      return { ok: false, status: 500, error: "Failed to process bid action." };
+    }
+    // Fall through to offline fallback store in non-production only
   }
 
   // ─── Offline Fallback Mode ──────────────────────────────────────────────────

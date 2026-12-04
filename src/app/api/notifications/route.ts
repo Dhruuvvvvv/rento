@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { getSessionFromCookies } from "@/lib/auth";
+import { getActiveSession } from "@/lib/session";
 import {
   getFallbackNotifications,
   markFallbackNotificationRead,
@@ -8,7 +8,7 @@ import {
 
 export async function GET() {
   try {
-    const session = await getSessionFromCookies();
+    const session = await getActiveSession();
     if (!session) {
       return NextResponse.json(
         { error: "Unauthorized", notifications: [], unreadCount: 0 },
@@ -84,7 +84,7 @@ export async function GET() {
 
 export async function PATCH(request: NextRequest) {
   try {
-    const session = await getSessionFromCookies();
+    const session = await getActiveSession();
     if (!session) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }

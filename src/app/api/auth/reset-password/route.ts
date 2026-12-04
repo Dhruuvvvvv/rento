@@ -57,24 +57,37 @@ export async function POST(request: NextRequest) {
 
     const newHash = await hashPassword(parsed.data.password);
 
-    await prisma.$transaction([
-      prisma.user.update({
+    const consumed = await prisma.$transaction(async (tx) => {
+      const tokenUpdate = await tx.passwordResetToken.updateMany({
+        where: { id: record.id, usedAt: null },
+        data: { usedAt: new Date() },
+      });
+      if (tokenUpdate.count !== 1) {
+        return false;
+      }
+
+      await tx.user.update({
         where: { id: record.userId },
         data: { passwordHash: newHash },
-      }),
-      prisma.passwordResetToken.update({
-        where: { id: record.id },
-        data: { usedAt: new Date() },
-      }),
-      prisma.notification.create({
+      });
+
+      await tx.notification.create({
         data: {
           userId: record.userId,
           title: "Password Updated",
           message: "Your Rento account password was successfully reset.",
           type: "SECURITY",
         },
-      }),
-    ]);
+      });
+      return true;
+    });
+
+    if (!consumed) {
+      return NextResponse.json(
+        { error: "This reset token has already been used. Please request a new one." },
+        { status: 400 }
+      );
+    }
 
     return NextResponse.json({
       success: true,

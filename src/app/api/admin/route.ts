@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { getSessionFromCookies } from "@/lib/auth";
+import { getClientIp, getSessionFromCookies } from "@/lib/auth";
 
 const adminActionSchema = z.object({
   action: z.enum([
@@ -74,6 +74,8 @@ export async function GET() {
       activeBookings,
       openReports,
       openDisputes,
+      nonCancelledAgg,
+      escrowAgg,
     ] = await Promise.all([
       prisma.user.findMany({
         orderBy: { createdAt: "desc" },
@@ -162,22 +164,21 @@ export async function GET() {
       }),
       prisma.report.count({ where: { status: "OPEN" } }),
       prisma.dispute.count({ where: { status: "OPEN" } }),
+      prisma.booking.aggregate({
+        where: { status: { notIn: ["CANCELLED", "REJECTED"] } },
+        _sum: { totalAmount: true, serviceFee: true, rentalAmount: true },
+      }),
+      prisma.booking.aggregate({
+        where: { depositStatus: "HELD" },
+        _sum: { depositAmount: true },
+      }),
     ]);
 
-    const nonCancelledBookings = bookings.filter(
-      (b) => !["CANCELLED", "REJECTED"].includes(b.status)
-    );
-    const grossBookingVolume = nonCancelledBookings.reduce(
-      (sum, b) => sum + b.totalAmount,
-      0
-    );
-    const platformRevenue = nonCancelledBookings.reduce(
-      (sum, b) => sum + b.serviceFee + Math.round(b.rentalAmount * 0.08),
-      0
-    );
-    const escrowHeld = bookings
-      .filter((b) => b.depositStatus === "HELD")
-      .reduce((sum, b) => sum + b.depositAmount, 0);
+    const grossBookingVolume = nonCancelledAgg._sum.totalAmount || 0;
+    const platformRevenue =
+      (nonCancelledAgg._sum.serviceFee || 0) +
+      Math.round((nonCancelledAgg._sum.rentalAmount || 0) * 0.08);
+    const escrowHeld = escrowAgg._sum.depositAmount || 0;
 
     return NextResponse.json({
       metrics: {
@@ -275,6 +276,12 @@ export async function POST(request: NextRequest) {
       });
       logDetails = `Verified KYC & identity for user ${targetId}`;
     } else if (action === "TOGGLE_SUSPEND_USER") {
+      if (targetId === session.id) {
+        return NextResponse.json(
+          { error: "You cannot suspend your own admin account." },
+          { status: 400 }
+        );
+      }
       const user = await prisma.user.findUnique({ where: { id: targetId } });
       if (!user) {
         return NextResponse.json({ error: "User not found" }, { status: 404 });
@@ -288,6 +295,12 @@ export async function POST(request: NextRequest) {
     } else if (action === "CHANGE_USER_ROLE") {
       if (!effectiveRole) {
         return NextResponse.json({ error: "role is required" }, { status: 400 });
+      }
+      if (targetId === session.id && effectiveRole !== "ADMIN") {
+        return NextResponse.json(
+          { error: "You cannot remove your own ADMIN role." },
+          { status: 400 }
+        );
       }
       await prisma.user.update({
         where: { id: targetId },
@@ -328,28 +341,46 @@ export async function POST(request: NextRequest) {
       });
       logDetails = `Resolved report ${targetId} (${validReportStatus})`;
     } else if (action === "RESOLVE_DISPUTE") {
-      const resolvedAmount = Number(payload?.resolvedAmount || 0);
-      const dispute = await prisma.dispute.update({
+      const existingDispute = await prisma.dispute.findUnique({
         where: { id: targetId },
-        data: {
-          status: "RESOLVED",
-          resolutionNotes:
-            payload?.resolutionNotes ||
-            effectiveAdminNotes ||
-            "Settled by Rento Escrow Arbitration.",
-          resolvedAmount,
-          resolvedAt: new Date(),
-        },
+        include: { booking: { select: { id: true, depositAmount: true } } },
       });
-      await prisma.booking.update({
-        where: { id: dispute.bookingId },
-        data: {
-          status: "COMPLETED",
-          depositStatus:
-            resolvedAmount > 0 ? "PARTIALLY_DEDUCTED" : "REFUNDED",
-        },
-      });
-      logDetails = `Resolved dispute ${targetId} on booking ${dispute.bookingId}`;
+      if (!existingDispute) {
+        return NextResponse.json({ error: "Dispute not found" }, { status: 404 });
+      }
+      if (["RESOLVED", "CLOSED"].includes(existingDispute.status)) {
+        return NextResponse.json(
+          { error: "Dispute has already been resolved." },
+          { status: 409 }
+        );
+      }
+      const resolvedAmount = Math.min(
+        existingDispute.booking.depositAmount,
+        Math.max(0, Number(payload?.resolvedAmount || 0))
+      );
+      await prisma.$transaction([
+        prisma.dispute.update({
+          where: { id: targetId },
+          data: {
+            status: "RESOLVED",
+            resolutionNotes:
+              payload?.resolutionNotes ||
+              effectiveAdminNotes ||
+              "Settled by Rento Escrow Arbitration.",
+            resolvedAmount,
+            resolvedAt: new Date(),
+          },
+        }),
+        prisma.booking.update({
+          where: { id: existingDispute.bookingId },
+          data: {
+            status: "COMPLETED",
+            depositStatus:
+              resolvedAmount > 0 ? "PARTIALLY_DEDUCTED" : "REFUNDED",
+          },
+        }),
+      ]);
+      logDetails = `Resolved dispute ${targetId} on booking ${existingDispute.bookingId}`;
     } else if (action === "MODERATE_REVIEW") {
       const isApproved = payload?.isApproved ?? false;
       const isFlagged = payload?.isFlagged ?? true;
@@ -359,14 +390,20 @@ export async function POST(request: NextRequest) {
       });
       logDetails = `Updated review ${targetId} visibility (approved=${isApproved})`;
     } else if (action === "PROCESS_PAYOUT") {
-      await prisma.ownerPayout.update({
-        where: { id: targetId },
+      const payoutUpdate = await prisma.ownerPayout.updateMany({
+        where: { id: targetId, status: { not: "PAID" } },
         data: {
           status: "PAID",
           referenceId: `UTR${Date.now().toString().slice(-10)}`,
           paidAt: new Date(),
         },
       });
+      if (payoutUpdate.count === 0) {
+        return NextResponse.json(
+          { error: "Payout not found or already disbursed." },
+          { status: 409 }
+        );
+      }
       logDetails = `Disbursed owner payout ${targetId}`;
     }
 
@@ -377,6 +414,7 @@ export async function POST(request: NextRequest) {
         targetType: String(payload?.targetType || "ENTITY"),
         targetId: String(targetId),
         details: logDetails,
+        ipAddress: getClientIp(request),
       },
       include: {
         admin: { select: { id: true, name: true, email: true } },

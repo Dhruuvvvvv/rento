@@ -3,11 +3,12 @@ import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import {
-  getSessionFromCookies,
   setSessionCookie,
   checkRateLimit,
   getClientIp,
 } from "@/lib/auth";
+import { getActiveSession } from "@/lib/session";
+import { isSafeImageUrl } from "@/lib/image-validation";
 import { hasDateConflict, calculateDistanceKm } from "@/lib/pricing";
 import { locationHubs } from "@/lib/mock-data";
 
@@ -38,7 +39,16 @@ const createListingSchema = z.object({
   city: z.string().min(2, "City is required").max(80),
   latitude: z.number().min(-90).max(90).optional(),
   longitude: z.number().min(-180).max(180).optional(),
-  images: z.array(z.string().min(1).max(1000)).min(1, "At least one image is required").max(12),
+  images: z
+    .array(
+      z
+        .string()
+        .min(1)
+        .max(1000)
+        .refine(isSafeImageUrl, "Image URL must be a valid https:// or /uploads/ path")
+    )
+    .min(1, "At least one image is required")
+    .max(12),
   rentalRules: z.array(z.string().max(300)).max(20).optional().default([]),
   includedItems: z.array(z.string().max(200)).max(30).optional().default([]),
   minRentalDays: z.number().int().min(1).max(365).optional().default(1),
@@ -79,8 +89,20 @@ export async function GET(request: NextRequest) {
     const page = Math.max(1, Number(searchParams.get("page") || 1));
     const limit = Math.min(100, Math.max(1, Number(searchParams.get("limit") || 48)));
 
+    let allowNonActiveOwnerView = false;
+    if (ownerId) {
+      const session = await getActiveSession();
+      allowNonActiveOwnerView =
+        Boolean(session) &&
+        (session!.id === ownerId || session!.role === "ADMIN");
+    }
+
     const where: Prisma.ListingWhereInput = {
-      ...(ownerId ? { ownerId } : { status: "ACTIVE" }),
+      ...(ownerId
+        ? allowNonActiveOwnerView
+          ? { ownerId }
+          : { ownerId, status: "ACTIVE" }
+        : { status: "ACTIVE" }),
     };
 
     if (category) {
@@ -242,7 +264,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const session = await getSessionFromCookies();
+    const session = await getActiveSession();
     if (!session) {
       return NextResponse.json(
         { error: "Please sign in to publish a new equipment listing." },

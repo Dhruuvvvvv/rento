@@ -41,3 +41,24 @@ export function detectSafeImageType(
 
   return null;
 }
+
+/**
+ * Validates that an image URL is either a safe HTTPS URL or a normalized local
+ * /uploads/ or /images/ path without path traversal or dangerous schemes.
+ */
+export function isSafeImageUrl(raw: string): boolean {
+  const value = raw.trim();
+  if (!value || value.length > 1000) return false;
+  if (value.includes("..") || value.includes("\\") || /[\r\n\0]/.test(value)) {
+    return false;
+  }
+  if (value.startsWith("/uploads/") || value.startsWith("/images/")) {
+    return /^\/(uploads|images)\/[a-zA-Z0-9._\-/]+$/.test(value);
+  }
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}

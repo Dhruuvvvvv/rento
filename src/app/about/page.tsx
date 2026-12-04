@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import { ShieldCheck, Lock, Users, MapPin, ArrowRight } from "lucide-react";
+import { ShieldCheck, Lock, MapPin, ArrowRight } from "lucide-react";
 
 export default function AboutPage() {
   return (

@@ -22,26 +22,27 @@ export function ProductLighting({
   environmentIntensity = 0.85,
 }: ProductLightingProps) {
   const gl = useThree((s) => s.gl);
-  const scene = useThree((s) => s.scene);
+  const get = useThree((s) => s.get);
 
   useEffect(() => {
+    const targetScene = get().scene;
     const pmrem = new THREE.PMREMGenerator(gl);
     const room = new RoomEnvironment();
     const renderTarget = pmrem.fromScene(room, 0.04);
 
-    scene.environment = renderTarget.texture;
-    scene.environmentIntensity = environmentIntensity;
+    targetScene.environment = renderTarget.texture;
+    targetScene.environmentIntensity = environmentIntensity;
 
     room.dispose();
     pmrem.dispose();
 
     return () => {
-      if (scene.environment === renderTarget.texture) {
-        scene.environment = null;
+      if (targetScene.environment === renderTarget.texture) {
+        targetScene.environment = null;
       }
       renderTarget.dispose();
     };
-  }, [gl, scene, environmentIntensity]);
+  }, [gl, get, environmentIntensity]);
 
   return (
     <>

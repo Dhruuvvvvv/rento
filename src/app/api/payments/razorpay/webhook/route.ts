@@ -39,9 +39,24 @@ export async function POST(request: NextRequest) {
     if (event === "payment.captured" && paymentEntity?.order_id) {
       const payment = await prisma.payment.findUnique({
         where: { razorpayOrderId: paymentEntity.order_id },
+        include: { booking: { select: { id: true, status: true } } },
       });
 
-      if (payment && payment.status !== "COMPLETED") {
+      const expectedPaise = payment ? Math.round(payment.amount * 100) : 0;
+      const amountMatches =
+        typeof paymentEntity.amount !== "number" ||
+        paymentEntity.amount === expectedPaise;
+      const currencyMatches =
+        !paymentEntity.currency ||
+        String(paymentEntity.currency).toUpperCase() === "INR";
+
+      if (
+        payment &&
+        payment.status !== "COMPLETED" &&
+        amountMatches &&
+        currencyMatches &&
+        !["CANCELLED", "REJECTED", "COMPLETED"].includes(payment.booking.status)
+      ) {
         await prisma.$transaction([
           prisma.payment.update({
             where: { id: payment.id },

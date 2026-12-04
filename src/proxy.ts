@@ -47,11 +47,16 @@ export async function proxy(request: NextRequest) {
       "max-age=63072000; includeSubDomains; preload"
     );
   }
+  const scriptSrc =
+    process.env.NODE_ENV === "production"
+      ? "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com"
+      : "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://checkout.razorpay.com";
+
   response.headers.set(
     "Content-Security-Policy",
     [
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://checkout.razorpay.com",
+      scriptSrc,
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob: https://images.unsplash.com https://api.dicebear.com https://res.cloudinary.com https://lh3.googleusercontent.com",
       "font-src 'self' data:",

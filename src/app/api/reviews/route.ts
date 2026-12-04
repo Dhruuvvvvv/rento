@@ -1,11 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import {
-  getSessionFromCookies,
-  checkRateLimit,
-  getClientIp,
-} from "@/lib/auth";
+import { checkRateLimit, getClientIp } from "@/lib/auth";
+import { getActiveSession } from "@/lib/session";
 
 const createReviewSchema = z.object({
   bookingId: z.string().optional(),
@@ -85,7 +82,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const session = await getSessionFromCookies();
+    const session = await getActiveSession();
     if (!session) {
       return NextResponse.json(
         { error: "Please sign in to submit a review." },
@@ -137,7 +134,8 @@ export async function POST(request: NextRequest) {
         if (
           !booking ||
           booking.renterId !== reviewerId ||
-          booking.listingId !== listingId
+          booking.listingId !== listingId ||
+          !["CONFIRMED", "ACTIVE", "COMPLETED"].includes(booking.status)
         ) {
           throw new Error("ELIGIBLE_BOOKING_REQUIRED");
         }
@@ -244,7 +242,7 @@ export async function POST(request: NextRequest) {
 
 export async function PATCH(request: NextRequest) {
   try {
-    const session = await getSessionFromCookies();
+    const session = await getActiveSession();
     if (!session) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }

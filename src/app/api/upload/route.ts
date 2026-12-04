@@ -2,18 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 import { writeFile, mkdir } from "fs/promises";
 import crypto from "crypto";
 import path from "path";
-import {
-  getSessionFromCookies,
-  checkRateLimit,
-  getClientIp,
-} from "@/lib/auth";
-import { detectSafeImageType } from "@/lib/image-validation";
+import { checkRateLimit, getClientIp } from "@/lib/auth";
+import { getActiveSession } from "@/lib/session";
+import { detectSafeImageType, isSafeImageUrl } from "@/lib/image-validation";
 
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 
 export async function POST(request: NextRequest) {
   try {
-    const session = await getSessionFromCookies();
+    const session = await getActiveSession();
     if (!session) {
       return NextResponse.json(
         { error: "Unauthorized: Please sign in to upload images." },
@@ -123,10 +120,10 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // JSON body URL validation — enforce HTTPS only (no http:// mixed content or javascript:)
+    // JSON body URL validation — enforce safe HTTPS or normalized /uploads/ path
     const body = await request.json();
     const url = String(body.url || "").trim();
-    if (!url || (!url.startsWith("https://") && !url.startsWith("/uploads/"))) {
+    if (!isSafeImageUrl(url)) {
       return NextResponse.json(
         { error: "Please provide a valid https:// image URL." },
         { status: 400 }

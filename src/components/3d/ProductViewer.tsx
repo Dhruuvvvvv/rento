@@ -103,6 +103,7 @@ export function ProductViewer({
   onOpenLightbox,
   modelConfig,
 }: ProductViewerProps) {
+  const modelUrl = modelConfig?.url ?? null;
   const [mode, setMode] = useState<"3d" | "photos">(
     modelConfig ? "3d" : "photos"
   );
@@ -111,14 +112,18 @@ export function ProductViewer({
   const zoomTargetRef = useRef<number | null>(null);
 
   useEffect(() => {
-    setMode(modelConfig ? "3d" : "photos");
-    setResetSignal((n) => n + 1);
-  }, [modelConfig?.url]);
+    const t = window.setTimeout(() => {
+      setMode(modelUrl ? "3d" : "photos");
+      setResetSignal((n) => n + 1);
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [modelUrl]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      setAutoRotate(false);
+      const t = window.setTimeout(() => setAutoRotate(false), 0);
+      return () => window.clearTimeout(t);
     }
   }, []);
 

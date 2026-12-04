@@ -33,6 +33,23 @@ import { useToast } from "@/components/ui/toast";
 import { formatCurrency, formatDateShort } from "@/lib/utils";
 import type { Bid, Booking, Listing, OwnerPayout } from "@/lib/types";
 
+interface ReceivedPaymentItem {
+  id: string;
+  bookingId: string;
+  bookingCode: string;
+  listingTitle: string;
+  renterName: string;
+  grossAmount: number;
+  platformFee: number;
+  netAmount: number;
+  totalPaidByRenter: number;
+  depositAmount: number;
+  method: string;
+  referenceId: string;
+  status: string;
+  paidAt: string;
+}
+
 export default function OwnerDashboard() {
   const { user, isLoading: authLoading } = useAuth();
   const { updateBookingStatus } = useBookings();
@@ -42,9 +59,15 @@ export default function OwnerDashboard() {
   const [bookings, setOwnerBookings] = useState<Booking[]>([]);
   const [bids, setOwnerBids] = useState<Bid[]>([]);
   const [payouts, setPayouts] = useState<OwnerPayout[]>([]);
+  const [receivedPayments, setReceivedPayments] = useState<ReceivedPaymentItem[]>([]);
   const [analytics, setAnalytics] = useState({
     totalRentals: 0,
     totalEarnings: 0,
+    accountBalance: 0,
+    totalPaymentsReceived: 0,
+    totalPlatformFees: 0,
+    totalDepositsHeld: 0,
+    paidBookingsCount: 0,
     avgRating: 0,
   });
   const [loadingOwner, setLoadingOwner] = useState(true);
@@ -53,6 +76,7 @@ export default function OwnerDashboard() {
   >(() => {
     if (typeof window !== "undefined") {
       const tabParam = new URLSearchParams(window.location.search).get("tab");
+      if (tabParam === "account") return "payouts";
       if (
         tabParam &&
         ["listings", "bids", "requests", "payouts", "customers"].includes(
@@ -88,10 +112,22 @@ export default function OwnerDashboard() {
         setOwnerBookings(Array.isArray(data?.bookings) ? data.bookings : []);
         setOwnerBids(Array.isArray(data?.bids) ? data.bids : []);
         setPayouts(Array.isArray(data?.payouts) ? data.payouts : []);
+        setReceivedPayments(
+          Array.isArray(data?.receivedPayments) ? data.receivedPayments : []
+        );
         if (data?.analytics) {
           setAnalytics({
             totalRentals: data.analytics.totalRentals || 0,
             totalEarnings: data.analytics.totalEarnings || 0,
+            accountBalance:
+              data.analytics.accountBalance ?? data.analytics.totalEarnings ?? 0,
+            totalPaymentsReceived:
+              data.analytics.totalPaymentsReceived ??
+              data.analytics.totalEarnings ??
+              0,
+            totalPlatformFees: data.analytics.totalPlatformFees || 0,
+            totalDepositsHeld: data.analytics.totalDepositsHeld || 0,
+            paidBookingsCount: data.analytics.paidBookingsCount || 0,
             avgRating: data.analytics.avgRating || 0,
           });
         }
@@ -104,11 +140,18 @@ export default function OwnerDashboard() {
   };
 
   useEffect(() => {
-    if (user?.id) {
-      loadOwnerStudio();
-    } else if (!authLoading) {
-      setLoadingOwner(false);
-    }
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      if (user?.id) {
+        void loadOwnerStudio();
+      } else if (!authLoading) {
+        setLoadingOwner(false);
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, [user?.id, authLoading]);
 
   const handleOwnerBookingAction = async (
@@ -292,19 +335,23 @@ export default function OwnerDashboard() {
             </CardContent>
           </Card>
 
-          <Card className="hover-lift">
+          <Card
+            className="hover-lift cursor-pointer"
+            onClick={() => setActiveTab("payouts")}
+          >
             <CardHeader className="flex flex-row items-center justify-between pb-2">
               <CardTitle className="text-xs font-mono uppercase tracking-wider text-muted-foreground">
-                Total Earnings
+                Account Balance
               </CardTitle>
-              <IndianRupee className="w-4 h-4 text-primary" />
+              <Wallet className="w-4 h-4 text-primary" />
             </CardHeader>
             <CardContent>
               <div className="text-3xl font-extrabold font-display text-primary tabular-nums">
-                {formatCurrency(analytics.totalEarnings)}
+                {formatCurrency(analytics.accountBalance)}
               </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                Confirmed &amp; completed bookings
+              <p className="text-xs text-success font-medium mt-1">
+                {analytics.paidBookingsCount}{" "}
+                {analytics.paidBookingsCount === 1 ? "payment" : "payments"} received • View account
               </p>
             </CardContent>
           </Card>
@@ -339,7 +386,11 @@ export default function OwnerDashboard() {
               ).length,
             },
             { id: "requests", label: `Booking Requests (${bookings.length})`, badge: 0 },
-            { id: "payouts", label: "Earnings & Payouts", badge: 0 },
+            {
+              id: "payouts",
+              label: `Account & Balance (${formatCurrency(analytics.accountBalance)})`,
+              badge: analytics.paidBookingsCount,
+            },
             { id: "customers", label: "Customer Directory", badge: 0 },
           ].map((t) => (
             <button
@@ -601,64 +652,161 @@ export default function OwnerDashboard() {
           </PageTransition>
         )}
 
-        {/* TAB 3: EARNINGS & PAYOUT LEDGER */}
+        {/* TAB 3: ACCOUNT & BALANCE (PAYMENTS RECEIVED) */}
         {activeTab === "payouts" && (
           <PageTransition
             transitionKey="owner-payouts"
-            className="bg-card rounded-2xl border border-border overflow-hidden"
+            className="space-y-6"
           >
-            <div className="p-5 border-b border-border flex items-center justify-between">
-              <div>
-                <h2 className="text-lg font-bold font-display text-foreground">
-                  Owner Payout &amp; Settlement Ledger
-                </h2>
-                <p className="text-xs text-muted-foreground">
-                  Automatic UPI / IMPS settlements triggered after equipment return
-                </p>
+            {/* Account Balance Summary */}
+            <div className="bg-card rounded-2xl border border-border p-6 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-5">
+                <div>
+                  <p className="text-xs font-mono uppercase tracking-wider text-muted-foreground">
+                    Owner Account Balance
+                  </p>
+                  <div className="text-4xl font-extrabold font-display text-primary tabular-nums mt-1">
+                    {formatCurrency(analytics.accountBalance)}
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Automatically credited as soon as renter payments are processed
+                  </p>
+                </div>
+                <Badge variant="success" className="gap-1.5 w-fit">
+                  <Wallet className="w-3.5 h-3.5" /> Auto-Credit Active
+                </Badge>
               </div>
-              <Badge variant="success" className="gap-1">
-                <Wallet className="w-3.5 h-3.5" /> Auto-Payout Active
-              </Badge>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="rounded-xl bg-muted/40 border border-border p-4">
+                  <p className="text-[11px] font-mono uppercase text-muted-foreground">
+                    Total Payments Received
+                  </p>
+                  <p className="text-xl font-extrabold font-display text-foreground tabular-nums mt-1">
+                    {formatCurrency(analytics.totalPaymentsReceived)}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    Across {analytics.paidBookingsCount}{" "}
+                    {analytics.paidBookingsCount === 1 ? "paid booking" : "paid bookings"}
+                  </p>
+                </div>
+
+                <div className="rounded-xl bg-muted/40 border border-border p-4">
+                  <p className="text-[11px] font-mono uppercase text-muted-foreground">
+                    Platform Fee (5%)
+                  </p>
+                  <p className="text-xl font-extrabold font-display text-foreground tabular-nums mt-1">
+                    −{formatCurrency(analytics.totalPlatformFees)}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    Deducted automatically on settlement
+                  </p>
+                </div>
+
+                <div className="rounded-xl bg-muted/40 border border-border p-4">
+                  <p className="text-[11px] font-mono uppercase text-muted-foreground">
+                    Security Deposits Held
+                  </p>
+                  <p className="text-xl font-extrabold font-display text-foreground tabular-nums mt-1">
+                    {formatCurrency(analytics.totalDepositsHeld)}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    Refunded to renters on safe return
+                  </p>
+                </div>
+              </div>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-muted/60 text-muted-foreground font-mono uppercase">
-                  <tr>
-                    <th className="p-4">Payout ID</th>
-                    <th className="p-4">Gross Rental</th>
-                    <th className="p-4">Platform Fee (5%)</th>
-                    <th className="p-4">Net Owner Payout</th>
-                    <th className="p-4">Reference</th>
-                    <th className="p-4">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {payouts.map((p) => (
-                    <tr key={p.id}>
-                      <td className="p-4 font-mono font-bold text-primary">
-                        {p.id}
-                      </td>
-                      <td className="p-4 font-mono tabular-nums">
-                        {formatCurrency(p.grossAmount ?? ((p.amount || 0) + (p.commissionFee || 0)))}
-                      </td>
-                      <td className="p-4 font-mono text-muted-foreground tabular-nums">
-                        −{formatCurrency(p.platformFee ?? p.commissionFee ?? 0)}
-                      </td>
-                      <td className="p-4 font-mono font-bold text-success tabular-nums">
-                        {formatCurrency(p.netAmount ?? p.netPayout ?? 0)}
-                      </td>
-                      <td className="p-4 font-mono">{p.referenceId || p.payoutRef || "UTR-PENDING"}</td>
-                      <td className="p-4">
-                        <Badge
-                          variant={p.status === "PAID" ? "success" : "warning"}
-                        >
-                          {p.status}
-                        </Badge>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+
+            {/* Payments Received Ledger */}
+            <div className="bg-card rounded-2xl border border-border overflow-hidden">
+              <div className="p-5 border-b border-border flex items-center justify-between">
+                <div>
+                  <h2 className="text-lg font-bold font-display text-foreground">
+                    Payments Received Ledger
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    Complete breakdown of every payment credited to your owner account
+                  </p>
+                </div>
+                <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                  {receivedPayments.length || payouts.length}{" "}
+                  {(receivedPayments.length || payouts.length) === 1
+                    ? "transaction"
+                    : "transactions"}
+                </span>
+              </div>
+
+              {receivedPayments.length === 0 && payouts.length === 0 ? (
+                <div className="p-10 text-center space-y-2">
+                  <IndianRupee className="w-8 h-8 text-muted-foreground mx-auto opacity-50" />
+                  <p className="font-bold text-sm text-foreground">
+                    No payments received yet
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Once a renter completes payment for one of your listings, the amount will appear here and update your balance automatically.
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-muted/60 text-muted-foreground font-mono uppercase">
+                      <tr>
+                        <th className="p-4">Booking / Item</th>
+                        <th className="p-4">Renter</th>
+                        <th className="p-4">Gross Rental</th>
+                        <th className="p-4">Fee (5%)</th>
+                        <th className="p-4">Net Credited</th>
+                        <th className="p-4">Reference</th>
+                        <th className="p-4">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {receivedPayments.map((item) => (
+                        <tr key={item.id} className="hover:bg-muted/30">
+                          <td className="p-4">
+                            <span className="font-mono font-bold text-primary block">
+                              {item.bookingCode}
+                            </span>
+                            <span className="text-foreground font-medium">
+                              {item.listingTitle}
+                            </span>
+                          </td>
+                          <td className="p-4">
+                            <span className="text-foreground block">
+                              {item.renterName}
+                            </span>
+                            <span className="text-[11px] text-muted-foreground font-mono">
+                              {formatDateShort(item.paidAt)}
+                            </span>
+                          </td>
+                          <td className="p-4 font-mono tabular-nums">
+                            {formatCurrency(item.grossAmount)}
+                          </td>
+                          <td className="p-4 font-mono text-muted-foreground tabular-nums">
+                            −{formatCurrency(item.platformFee)}
+                          </td>
+                          <td className="p-4 font-mono font-bold text-success tabular-nums">
+                            +{formatCurrency(item.netAmount)}
+                          </td>
+                          <td className="p-4 font-mono">
+                            <span className="block text-foreground">{item.referenceId}</span>
+                            <span className="text-[10px] text-muted-foreground">
+                              {item.method}
+                            </span>
+                          </td>
+                          <td className="p-4">
+                            <Badge
+                              variant={item.status === "PAID" ? "success" : "warning"}
+                            >
+                              {item.status === "PAID" ? "CREDITED" : item.status}
+                            </Badge>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </PageTransition>
         )}

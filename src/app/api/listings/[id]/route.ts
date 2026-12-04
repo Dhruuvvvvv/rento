@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { getSessionFromCookies } from "@/lib/auth";
+import { getActiveSession } from "@/lib/session";
+import { isSafeImageUrl } from "@/lib/image-validation";
+import { hasDateConflict } from "@/lib/pricing";
 
 const updateListingSchema = z.object({
   title: z.string().min(5).max(160).optional(),
@@ -17,7 +19,17 @@ const updateListingSchema = z.object({
   deposit: z.number().min(0).max(2000000).optional(),
   location: z.string().min(2).max(160).optional(),
   city: z.string().min(2).max(80).optional(),
-  images: z.array(z.string().min(1).max(1000)).min(1).max(12).optional(),
+  images: z
+    .array(
+      z
+        .string()
+        .min(1)
+        .max(1000)
+        .refine(isSafeImageUrl, "Image URL must be a valid https:// or /uploads/ path")
+    )
+    .min(1)
+    .max(12)
+    .optional(),
   rentalRules: z.array(z.string().max(300)).max(20).optional(),
   includedItems: z.array(z.string().max(200)).max(30).optional(),
   isAvailable: z.boolean().optional(),
@@ -176,7 +188,7 @@ export async function PATCH(
 ) {
   try {
     const { id } = await context.params;
-    const session = await getSessionFromCookies();
+    const session = await getActiveSession();
     if (!session) {
       return NextResponse.json(
         { error: "Unauthorized: Please sign in." },
@@ -228,6 +240,19 @@ export async function PATCH(
         return NextResponse.json(
           { error: "Invalid block date range." },
           { status: 400 }
+        );
+      }
+      const activeBookings = await prisma.booking.findMany({
+        where: {
+          listingId: id,
+          status: { in: ["APPROVED", "CONFIRMED", "ACTIVE"] },
+        },
+        select: { startDate: true, endDate: true },
+      });
+      if (hasDateConflict(start, end, activeBookings)) {
+        return NextResponse.json(
+          { error: "Cannot block dates that overlap an existing confirmed or active booking." },
+          { status: 409 }
         );
       }
       const block = await prisma.availabilityBlock.create({
@@ -322,7 +347,7 @@ export async function DELETE(
 ) {
   try {
     const { id } = await context.params;
-    const session = await getSessionFromCookies();
+    const session = await getActiveSession();
     if (!session) {
       return NextResponse.json(
         { error: "Unauthorized: Please sign in." },

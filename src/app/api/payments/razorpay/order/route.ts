@@ -2,26 +2,16 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import {
-  getSessionFromCookies,
-  checkRateLimit,
-  getClientIp,
-} from "@/lib/auth";
+import { checkRateLimit, getClientIp } from "@/lib/auth";
+import { getActiveSession } from "@/lib/session";
 import { getFallbackBookingById } from "@/lib/bid-store";
 
 const createOrderSchema = z.object({
   bookingId: z.string().min(1, "bookingId is required to create a Razorpay order."),
 });
 
-function getConfiguredRazorpayCredentials() {
-  const keyId = process.env.RAZORPAY_KEY_ID || "";
-  const keySecret = process.env.RAZORPAY_KEY_SECRET || "";
-  const isConfigured =
-    keyId.startsWith("rzp_") &&
-    keySecret.length > 8 &&
-    keySecret !== "your_razorpay_key_secret" &&
-    keySecret !== "your-razorpay-secret";
-  return { keyId, keySecret, isConfigured };
+function getDummySigningSecret(): string {
+  return process.env.JWT_SECRET || "rento-dummy-payment-secret";
 }
 
 export async function POST(request: NextRequest) {
@@ -35,7 +25,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const session = await getSessionFromCookies();
+    const session = await getActiveSession();
     if (!session) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
@@ -72,12 +62,12 @@ export async function POST(request: NextRequest) {
           );
         }
         const amountInPaise = Math.round(fb.totalAmount * 100);
-        const orderId = `order_test_${Date.now().toString(36)}${Math.random().toString(36).substring(2, 6)}`;
-        const testPaymentId = `pay_test_${Date.now().toString(36)}`;
-        const devSecret = process.env.JWT_SECRET || "dev-only-razorpay-sandbox";
-        const testSignature = crypto
-          .createHmac("sha256", devSecret)
-          .update(`${orderId}|${testPaymentId}`)
+        const orderId = `order_dummy_${Date.now().toString(36)}${crypto.randomBytes(4).toString("hex")}`;
+        const dummyPaymentId = `pay_dummy_${Date.now().toString(36)}${crypto.randomBytes(3).toString("hex")}`;
+        const signingSecret = getDummySigningSecret();
+        const dummySignature = crypto
+          .createHmac("sha256", signingSecret)
+          .update(`${orderId}|${dummyPaymentId}`)
           .digest("hex");
 
         return NextResponse.json({
@@ -88,12 +78,11 @@ export async function POST(request: NextRequest) {
           bookingId: fb.id,
           bookingCode: fb.bookingCode || fb.id,
           negotiatedDailyRate: fb.negotiatedDailyRate ?? null,
-          keyId: "rzp_test_sandbox_mode",
-          mode: "RAZORPAY_TEST_SANDBOX",
+          mode: "DUMMY_INSTANT",
           sandboxPayload: {
             razorpay_order_id: orderId,
-            razorpay_payment_id: testPaymentId,
-            razorpay_signature: testSignature,
+            razorpay_payment_id: dummyPaymentId,
+            razorpay_signature: dummySignature,
           },
         });
       }
@@ -107,6 +96,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (["CANCELLED", "REJECTED", "COMPLETED"].includes(booking.status)) {
+      return NextResponse.json(
+        { error: `Cannot initialize payment for a ${booking.status.toLowerCase()} booking.` },
+        { status: 400 }
+      );
+    }
+
     if (booking.payment?.status === "COMPLETED") {
       return NextResponse.json(
         { error: "Payment for this booking has already been completed." },
@@ -115,49 +111,13 @@ export async function POST(request: NextRequest) {
     }
 
     const amountInPaise = Math.round(booking.totalAmount * 100);
-    const { keyId, keySecret, isConfigured } = getConfiguredRazorpayCredentials();
-
-    if (!isConfigured && process.env.NODE_ENV === "production") {
-      return NextResponse.json(
-        { error: "Payment gateway is not configured on this server." },
-        { status: 503 }
-      );
-    }
-
-    let orderId = `order_dev_${crypto.randomBytes(8).toString("hex")}`;
-    let mode: "RAZORPAY_API" | "RAZORPAY_DEV_SANDBOX" = "RAZORPAY_DEV_SANDBOX";
-
-    if (isConfigured) {
-      const authHeader = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
-      const rzpResponse = await fetch("https://api.razorpay.com/v1/orders", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Basic ${authHeader}`,
-        },
-        body: JSON.stringify({
-          amount: amountInPaise,
-          currency: "INR",
-          receipt: booking.bookingCode,
-          notes: {
-            bookingId: booking.id,
-            listingTitle: booking.listing.title,
-          },
-        }),
-      });
-
-      if (!rzpResponse.ok) {
-        console.error("Razorpay order creation failed:", await rzpResponse.text());
-        return NextResponse.json(
-          { error: "Unable to initialize Razorpay checkout order." },
-          { status: 502 }
-        );
-      }
-
-      const orderData = await rzpResponse.json();
-      orderId = orderData.id;
-      mode = "RAZORPAY_API";
-    }
+    const orderId = `order_dummy_${crypto.randomBytes(8).toString("hex")}`;
+    const dummyPaymentId = `pay_dummy_${crypto.randomBytes(6).toString("hex")}`;
+    const signingSecret = getDummySigningSecret();
+    const dummySignature = crypto
+      .createHmac("sha256", signingSecret)
+      .update(`${orderId}|${dummyPaymentId}`)
+      .digest("hex");
 
     const payment = await prisma.payment.upsert({
       where: { bookingId: booking.id },
@@ -165,7 +125,7 @@ export async function POST(request: NextRequest) {
         amount: booking.totalAmount,
         currency: "INR",
         status: "PENDING",
-        paymentProvider: "RAZORPAY",
+        paymentProvider: "DUMMY_INSTANT",
         razorpayOrderId: orderId,
       },
       create: {
@@ -173,33 +133,16 @@ export async function POST(request: NextRequest) {
         amount: booking.totalAmount,
         currency: "INR",
         status: "PENDING",
-        paymentProvider: "RAZORPAY",
+        paymentProvider: "DUMMY_INSTANT",
         razorpayOrderId: orderId,
       },
     });
 
-    // Only allow dev sandbox payload when explicitly outside production
-    let sandboxPayload:
-      | {
-          razorpay_order_id: string;
-          razorpay_payment_id: string;
-          razorpay_signature: string;
-        }
-      | undefined;
-
-    if (mode === "RAZORPAY_DEV_SANDBOX" && process.env.NODE_ENV !== "production") {
-      const devSecret = process.env.JWT_SECRET || "dev-only-razorpay-sandbox";
-      const testPaymentId = `pay_dev_${crypto.randomBytes(6).toString("hex")}`;
-      const testSignature = crypto
-        .createHmac("sha256", devSecret)
-        .update(`${orderId}|${testPaymentId}`)
-        .digest("hex");
-      sandboxPayload = {
-        razorpay_order_id: orderId,
-        razorpay_payment_id: testPaymentId,
-        razorpay_signature: testSignature,
-      };
-    }
+    const sandboxPayload = {
+      razorpay_order_id: orderId,
+      razorpay_payment_id: dummyPaymentId,
+      razorpay_signature: dummySignature,
+    };
 
     return NextResponse.json({
       orderId,
@@ -208,8 +151,7 @@ export async function POST(request: NextRequest) {
       currency: "INR",
       bookingId: booking.id,
       bookingCode: booking.bookingCode,
-      keyId: isConfigured ? keyId : undefined,
-      mode,
+      mode: "DUMMY_INSTANT",
       paymentId: payment.id,
       sandboxPayload,
     });

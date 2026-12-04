@@ -1,11 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import {
-  checkRateLimit,
-  getClientIp,
-  getSessionFromCookies,
-  isValidOrigin,
-} from "@/lib/auth";
+import { checkRateLimit, getClientIp, isValidOrigin } from "@/lib/auth";
+import { getActiveSession } from "@/lib/session";
 import { applyBidAction, type BidPatchAction } from "@/lib/bid-store";
 
 const patchBidSchema = z.discriminatedUnion("action", [
@@ -50,7 +46,7 @@ export async function PATCH(
       );
     }
 
-    const session = await getSessionFromCookies();
+    const session = await getActiveSession();
     if (!session) {
       return NextResponse.json(
         { error: "Please sign in to manage bids." },

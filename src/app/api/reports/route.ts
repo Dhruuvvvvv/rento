@@ -1,11 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import {
-  getSessionFromCookies,
-  checkRateLimit,
-  getClientIp,
-} from "@/lib/auth";
+import { checkRateLimit, getClientIp } from "@/lib/auth";
+import { getActiveSession } from "@/lib/session";
 
 const createReportSchema = z.object({
   type: z.enum(["REPORT", "DISPUTE"]).default("REPORT"),
@@ -22,7 +19,7 @@ const createReportSchema = z.object({
 
 export async function GET() {
   try {
-    const session = await getSessionFromCookies();
+    const session = await getActiveSession();
     if (!session) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
@@ -78,7 +75,7 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   try {
-    const session = await getSessionFromCookies();
+    const session = await getActiveSession();
     if (!session) {
       return NextResponse.json(
         { error: "Please sign in to submit a report or dispute." },
@@ -141,6 +138,27 @@ export async function POST(request: NextRequest) {
         );
       }
 
+      if (["CANCELLED", "REJECTED"].includes(booking.status)) {
+        return NextResponse.json(
+          { error: "Cannot open a dispute on a cancelled or rejected booking." },
+          { status: 400 }
+        );
+      }
+
+      const existingOpenDispute = await prisma.dispute.findFirst({
+        where: {
+          bookingId: booking.id,
+          status: { in: ["OPEN", "UNDER_REVIEW"] },
+        },
+        select: { id: true },
+      });
+      if (existingOpenDispute) {
+        return NextResponse.json(
+          { error: "An active dispute is already open for this booking." },
+          { status: 409 }
+        );
+      }
+
       const dispute = await prisma.$transaction(async (tx) => {
         const created = await tx.dispute.create({
           data: {
@@ -171,11 +189,35 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    let validListingId: string | null = null;
+    if (listingId) {
+      const exists = await prisma.listing.findUnique({
+        where: { id: listingId },
+        select: { id: true },
+      });
+      if (!exists) {
+        return NextResponse.json({ error: "Listing not found." }, { status: 404 });
+      }
+      validListingId = exists.id;
+    }
+
+    let validTargetUserId: string | null = null;
+    if (targetUserId) {
+      const exists = await prisma.user.findUnique({
+        where: { id: targetUserId },
+        select: { id: true },
+      });
+      if (!exists) {
+        return NextResponse.json({ error: "Target user not found." }, { status: 404 });
+      }
+      validTargetUserId = exists.id;
+    }
+
     const report = await prisma.report.create({
       data: {
         reporterId: userId,
-        listingId: listingId || null,
-        targetUserId: targetUserId || null,
+        listingId: validListingId,
+        targetUserId: validTargetUserId,
         reason: reason.trim(),
         details: details.trim(),
       },

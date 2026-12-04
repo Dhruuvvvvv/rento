@@ -7,7 +7,10 @@ import {
   hashPassword,
   verifyPassword,
   setSessionCookie,
+  checkRateLimit,
+  getClientIp,
 } from "@/lib/auth";
+import { isSafeImageUrl } from "@/lib/image-validation";
 
 export async function GET() {
   try {
@@ -67,7 +70,14 @@ const updateProfileSchema = z.object({
   phone: z.string().min(10).max(20).optional(),
   bio: z.string().max(500).optional(),
   city: z.string().max(100).optional(),
-  avatarUrl: z.string().max(500).optional(),
+  avatarUrl: z
+    .string()
+    .max(500)
+    .refine(
+      (val) => val === "" || isSafeImageUrl(val),
+      "Avatar URL must be a valid https:// or /uploads/ path"
+    )
+    .optional(),
   role: z.enum(["RENTER", "OWNER"]).optional(),
   upiId: z.string().max(100).optional(),
   govIdType: z.string().max(50).optional(),
@@ -84,6 +94,15 @@ export async function PATCH(request: NextRequest) {
     const session = await getSessionFromCookies();
     if (!session) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const ip = getClientIp(request);
+    const rate = checkRateLimit(`profile-patch:${session.id}:${ip}`, 20, 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: "Too many profile updates. Please wait a minute." },
+        { status: 429 }
+      );
     }
 
     const body = await request.json();

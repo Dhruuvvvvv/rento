@@ -140,22 +140,35 @@ export function getClientIp(request: NextRequest): string {
 }
 
 /**
- * Validates Origin header on mutating API requests to defend against CSRF.
+ * Validates Origin (and Referer fallback) on mutating API requests to defend against CSRF.
  */
 export function isValidOrigin(request: NextRequest): boolean {
-  const origin = request.headers.get("origin");
-  if (!origin) return true; // Non-browser / same-origin requests without Origin header
-  const allowedOrigin = request.nextUrl.origin;
+  const allowedOrigins = new Set<string>([request.nextUrl.origin]);
   const appUrl = process.env.NEXT_PUBLIC_APP_URL;
-  if (origin === allowedOrigin) return true;
   if (appUrl) {
     try {
-      if (origin === new URL(appUrl).origin) return true;
+      allowedOrigins.add(new URL(appUrl).origin);
     } catch {
       // ignore invalid env URL
     }
   }
-  return false;
+
+  const origin = request.headers.get("origin");
+  if (origin) {
+    return allowedOrigins.has(origin);
+  }
+
+  const referer = request.headers.get("referer");
+  if (referer) {
+    try {
+      return allowedOrigins.has(new URL(referer).origin);
+    } catch {
+      return false;
+    }
+  }
+
+  // Non-browser / same-origin clients that omit both Origin and Referer
+  return true;
 }
 
 // Bounded in-memory sliding-window rate limiter with automatic eviction

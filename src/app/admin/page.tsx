@@ -31,6 +31,12 @@ export default function AdminDashboardPage() {
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [reports, setReports] = useState<ReportItem[]>([]);
   const [reviews, setReviews] = useState<Review[]>([]);
+  const [serverMetrics, setServerMetrics] = useState<{
+    totalOwners: number;
+    activeListings: number;
+    grossBookingVolume: number;
+    platformRevenue: number;
+  } | null>(null);
   const [loadingData, setLoadingData] = useState(false);
   const [reviewToRemove, setReviewToRemove] = useState<Review | null>(null);
 
@@ -53,6 +59,14 @@ export default function AdminDashboardPage() {
         if (Array.isArray(data.bookings)) setBookings(data.bookings);
         if (Array.isArray(data.reports)) setReports(data.reports);
         if (Array.isArray(data.reviews)) setReviews(data.reviews);
+        if (data.metrics) {
+          setServerMetrics({
+            totalOwners: Number(data.metrics.totalOwners || 0),
+            activeListings: Number(data.metrics.activeListings || 0),
+            grossBookingVolume: Number(data.metrics.grossBookingVolume || 0),
+            platformRevenue: Number(data.metrics.platformRevenue || 0),
+          });
+        }
       })
       .catch(() => {})
       .finally(() => {
@@ -97,10 +111,15 @@ export default function AdminDashboardPage() {
     );
   }
 
-  const totalOwners = users.filter((u) => u.role === "OWNER").length;
-  const activeListingsCount = listings.filter((l) => l.isAvailable).length;
-  const grossVolume = bookings.reduce((sum, b) => sum + b.totalAmount, 0);
-  const platformRevenue = Math.round(grossVolume * 0.05);
+  const totalOwners =
+    serverMetrics?.totalOwners ?? users.filter((u) => u.role === "OWNER").length;
+  const activeListingsCount =
+    serverMetrics?.activeListings ?? listings.filter((l) => l.isAvailable).length;
+  const grossVolume =
+    serverMetrics?.grossBookingVolume ??
+    bookings.reduce((sum, b) => sum + b.totalAmount, 0);
+  const platformRevenue =
+    serverMetrics?.platformRevenue ?? Math.round(grossVolume * 0.05);
 
   const handleVerifyUser = async (targetUser: AdminUser) => {
     const res = await fetch("/api/admin", {

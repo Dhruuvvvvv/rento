@@ -56,10 +56,16 @@ export default function WishlistPage() {
   }, [isLoggedIn]);
 
   useEffect(() => {
-    void loadWishlist();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadWishlist();
+    });
     const handleWishlistChange = () => void loadWishlist();
     window.addEventListener("wishlist-change", handleWishlistChange);
-    return () => window.removeEventListener("wishlist-change", handleWishlistChange);
+    return () => {
+      active = false;
+      window.removeEventListener("wishlist-change", handleWishlistChange);
+    };
   }, [loadWishlist]);
 
   const handleConfirmClearAll = async () => {

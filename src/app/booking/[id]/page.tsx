@@ -232,7 +232,7 @@ function BookingPageContent() {
         createdCode = bData.booking.bookingCode || dbBookingId;
       }
 
-      // 2. Create Razorpay Order in database
+      // 2. Create Dummy Instant Payment Order
       const orderRes = await fetch("/api/payments/razorpay/order", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -241,28 +241,15 @@ function BookingPageContent() {
       });
 
       const oData = await orderRes.json().catch(() => ({}));
-      if (!orderRes.ok) {
-        const errMsg = oData?.error || "Failed to initialize payment order.";
+      if (!orderRes.ok || !oData.sandboxPayload) {
+        const errMsg = oData?.error || "Failed to initialize dummy payment.";
         setPaymentError(errMsg);
-        toast({ title: "Payment Order Error", description: errMsg, variant: "error" });
+        toast({ title: "Payment Error", description: errMsg, variant: "error" });
         setIsProcessing(false);
         return;
       }
 
-      // 3. Verify payment signature & capture escrow in database (fail closed if unverified)
-      if (!oData.sandboxPayload) {
-        setPaymentError(
-          "Live Razorpay Checkout modal integration is required to capture live payments. Your booking has been saved as PENDING in My Rentals."
-        );
-        toast({
-          title: "Payment Verification Required",
-          description: "Complete checkout via Razorpay to confirm this reservation.",
-          variant: "info",
-        });
-        setIsProcessing(false);
-        return;
-      }
-
+      // 3. Process payment automatically & credit owner's account balance
       const verifyRes = await fetch("/api/payments/razorpay/verify", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -270,15 +257,15 @@ function BookingPageContent() {
         body: JSON.stringify({
           bookingId: dbBookingId,
           ...oData.sandboxPayload,
-          method: `${paymentMethod} / Razorpay Escrow`,
+          method: `${paymentMethod} / Dummy Instant`,
         }),
       });
 
       if (!verifyRes.ok) {
         const vData = await verifyRes.json().catch(() => ({}));
-        const errMsg = vData?.error || "Payment verification failed.";
+        const errMsg = vData?.error || "Payment processing failed.";
         setPaymentError(errMsg);
-        toast({ title: "Verification Failed", description: errMsg, variant: "error" });
+        toast({ title: "Payment Failed", description: errMsg, variant: "error" });
         setIsProcessing(false);
         return;
       }
@@ -291,8 +278,8 @@ function BookingPageContent() {
       setStep(3);
 
       toast({
-        title: "Escrow Payment Captured",
-        description: `Booking ${createdCode} is saved in database and owner has been notified.`,
+        title: "Payment Processed Automatically",
+        description: `Booking ${createdCode} is confirmed and the owner's account balance has been updated.`,
         variant: "success",
       });
     } catch {
@@ -323,7 +310,7 @@ function BookingPageContent() {
         <div className="grid grid-cols-3 gap-3 mb-8">
           {[
             { num: 1, title: "01. Review & Rules" },
-            { num: 2, title: "02. Razorpay Escrow" },
+            { num: 2, title: "02. Instant Payment" },
             { num: 3, title: "03. Confirmed Receipt" },
           ].map((s) => (
             <div
@@ -492,7 +479,7 @@ function BookingPageContent() {
             </div>
           )}
 
-          {/* STEP 2: RAZORPAY CHECKOUT */}
+          {/* STEP 2: DUMMY INSTANT CHECKOUT */}
           {step === 2 && (
             <div className="p-6 sm:p-8 space-y-6">
               <div className="flex items-center justify-between border-b border-border pb-4">
@@ -501,12 +488,12 @@ function BookingPageContent() {
                     <h1 className="text-2xl font-extrabold font-display text-foreground">
                       Payment Details
                     </h1>
-                    <Badge variant="default" className="font-mono text-[10px]">
-                      RAZORPAY ESCROW
+                    <Badge variant="success" className="font-mono text-[10px]">
+                      DUMMY INSTANT PAY
                     </Badge>
                   </div>
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    256-bit HMAC-SHA256 verified transaction • Test Mode Active
+                    Simulated payment mode • Processes automatically &amp; credits owner balance
                   </p>
                 </div>
                 <div className="text-right">
@@ -645,8 +632,8 @@ function BookingPageContent() {
                   >
                     <Lock className="w-4 h-4" />
                     {isProcessing
-                      ? "Verifying Signature..."
-                      : `Pay ${formatCurrency(financials.totalAmount)}`}
+                      ? "Processing Payment..."
+                      : `Pay ${formatCurrency(financials.totalAmount)} (Instant)`}
                   </Button>
                 </div>
               </form>
@@ -662,7 +649,7 @@ function BookingPageContent() {
 
               <div className="space-y-1">
                 <Badge variant="success" className="mb-2">
-                  ESCROW AUTHORIZED &amp; LOCKED
+                  PAYMENT PROCESSED AUTOMATICALLY
                 </Badge>
                 <h1 className="text-3xl font-extrabold font-display text-foreground">
                   Booking Confirmed!

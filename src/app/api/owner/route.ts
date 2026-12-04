@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { getSessionFromCookies } from "@/lib/auth";
+import { getActiveSession } from "@/lib/session";
 import { listBidsForOwner } from "@/lib/bid-store";
 
 export async function GET(request: NextRequest) {
   try {
-    const session = await getSessionFromCookies();
+    const session = await getActiveSession();
     if (!session) {
       return NextResponse.json(
         { error: "Please sign in to access Owner Studio." },
@@ -55,6 +55,16 @@ export async function GET(request: NextRequest) {
           booking: {
             include: {
               listing: { select: { id: true, title: true } },
+              renter: { select: { id: true, name: true } },
+              payment: {
+                select: {
+                  id: true,
+                  method: true,
+                  transactionId: true,
+                  amount: true,
+                  capturedAt: true,
+                },
+              },
             },
           },
         },
@@ -77,9 +87,93 @@ export async function GET(request: NextRequest) {
       ["PENDING", "APPROVED", "CONFIRMED", "ACTIVE"].includes(b.status)
     );
     const completedBookings = bookings.filter((b) => b.status === "COMPLETED");
-    const totalEarnings = bookings
-      .filter((b) => ["CONFIRMED", "ACTIVE", "COMPLETED"].includes(b.status))
-      .reduce((sum, b) => sum + b.rentalAmount, 0);
+
+    // Build unified received payments ledger (payout records + any paid/confirmed bookings without a payout row yet)
+    const payoutByBookingId = new Map(payouts.map((p) => [p.bookingId, p]));
+    const receivedPayments: Array<{
+      id: string;
+      bookingId: string;
+      bookingCode: string;
+      listingTitle: string;
+      renterName: string;
+      grossAmount: number;
+      platformFee: number;
+      netAmount: number;
+      totalPaidByRenter: number;
+      depositAmount: number;
+      method: string;
+      referenceId: string;
+      status: string;
+      paidAt: string;
+    }> = [];
+
+    for (const p of payouts) {
+      receivedPayments.push({
+        id: p.id,
+        bookingId: p.bookingId,
+        bookingCode: p.booking?.bookingCode || p.bookingId,
+        listingTitle: p.booking?.listing?.title || "Equipment Rental",
+        renterName: p.booking?.renter?.name || "Verified Renter",
+        grossAmount: p.grossAmount,
+        platformFee: p.platformFee,
+        netAmount: p.netAmount,
+        totalPaidByRenter: p.booking?.totalAmount ?? p.grossAmount,
+        depositAmount: p.booking?.depositAmount ?? 0,
+        method: p.booking?.payment?.method || p.payoutMethod || "Dummy Instant",
+        referenceId:
+          p.referenceId || p.booking?.payment?.transactionId || "AUTO-SETTLED",
+        status: p.status,
+        paidAt: (p.paidAt || p.createdAt).toISOString(),
+      });
+    }
+
+    for (const b of bookings) {
+      const isPaid =
+        b.payment?.status === "COMPLETED" ||
+        ["CONFIRMED", "ACTIVE", "COMPLETED"].includes(b.status);
+      if (!isPaid || payoutByBookingId.has(b.id)) continue;
+
+      const grossAmount = b.rentalAmount;
+      const platformFee = Math.round(grossAmount * 0.05);
+      const netAmount = Math.max(0, grossAmount - platformFee);
+      receivedPayments.push({
+        id: b.payment?.id || `pay-${b.id}`,
+        bookingId: b.id,
+        bookingCode: b.bookingCode || b.id,
+        listingTitle: b.listing?.title || "Equipment Rental",
+        renterName: b.renter?.name || "Verified Renter",
+        grossAmount,
+        platformFee,
+        netAmount,
+        totalPaidByRenter: b.totalAmount,
+        depositAmount: b.depositAmount,
+        method: b.payment?.method || "Dummy Instant",
+        referenceId: b.payment?.transactionId || `TXN-${b.bookingCode}`,
+        status: "PAID",
+        paidAt: (b.payment?.capturedAt || b.createdAt).toISOString(),
+      });
+    }
+
+    receivedPayments.sort(
+      (a, b) => new Date(b.paidAt).getTime() - new Date(a.paidAt).getTime()
+    );
+
+    const accountBalance = receivedPayments.reduce(
+      (sum, item) => sum + item.netAmount,
+      0
+    );
+    const totalPaymentsReceived = receivedPayments.reduce(
+      (sum, item) => sum + item.grossAmount,
+      0
+    );
+    const totalPlatformFees = receivedPayments.reduce(
+      (sum, item) => sum + item.platformFee,
+      0
+    );
+    const totalDepositsHeld = bookings
+      .filter((b) => b.depositStatus === "HELD")
+      .reduce((sum, b) => sum + b.depositAmount, 0);
+    const totalEarnings = totalPaymentsReceived;
     const avgRating =
       listings.length > 0
         ? Number(
@@ -98,11 +192,17 @@ export async function GET(request: NextRequest) {
         activeHandovers: activeBookings.length,
         completedRentals: completedBookings.length,
         totalEarnings,
+        accountBalance,
+        totalPaymentsReceived,
+        totalPlatformFees,
+        totalDepositsHeld,
+        paidBookingsCount: receivedPayments.length,
         avgRating,
         activeBidsCount: bids.filter((b) =>
           ["PENDING", "COUNTERED"].includes(b.status)
         ).length,
       },
+      receivedPayments,
       bids,
       listings: listings.map((l) => ({
         ...l,

@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { getSessionFromCookies } from "@/lib/auth";
+import { checkRateLimit, getClientIp } from "@/lib/auth";
+import { getActiveSession } from "@/lib/session";
 import { getFallbackBookingById, markFallbackBookingPaid } from "@/lib/bid-store";
 
 const verifySchema = z.object({
@@ -10,22 +11,11 @@ const verifySchema = z.object({
   razorpay_order_id: z.string().min(1),
   razorpay_payment_id: z.string().min(1),
   razorpay_signature: z.string().min(1),
-  method: z.string().max(80).optional().default("UPI / Razorpay Checkout"),
+  method: z.string().max(80).optional().default("UPI / Dummy Instant"),
 });
 
-function getVerificationSecret(): string | null {
-  const keySecret = process.env.RAZORPAY_KEY_SECRET || "";
-  if (
-    keySecret.length > 8 &&
-    keySecret !== "your_razorpay_key_secret" &&
-    keySecret !== "your-razorpay-secret"
-  ) {
-    return keySecret;
-  }
-  if (process.env.NODE_ENV === "production") {
-    return null;
-  }
-  return process.env.JWT_SECRET || "dev-only-razorpay-sandbox";
+function getVerificationSecret(): string {
+  return process.env.JWT_SECRET || "rento-dummy-payment-secret";
 }
 
 function verifyRazorpaySignature(
@@ -51,18 +41,21 @@ function verifyRazorpaySignature(
 
 export async function POST(request: NextRequest) {
   try {
-    const session = await getSessionFromCookies();
+    const ip = getClientIp(request);
+    const rate = checkRateLimit(`rzp-verify:${ip}`, 20, 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: "Too many verification attempts. Please wait a minute." },
+        { status: 429 }
+      );
+    }
+
+    const session = await getActiveSession();
     if (!session) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     const secret = getVerificationSecret();
-    if (!secret) {
-      return NextResponse.json(
-        { error: "Payment verification is not configured on this server." },
-        { status: 503 }
-      );
-    }
 
     const body = await request.json();
     const parsed = verifySchema.safeParse(body);
@@ -123,9 +116,6 @@ export async function POST(request: NextRequest) {
           payment: paid?.payment ?? null,
         });
       }
-    }
-
-    if (!booking) {
       return NextResponse.json({ error: "Booking not found." }, { status: 404 });
     }
 
@@ -133,6 +123,13 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: "Forbidden: You cannot verify payment for another user's booking." },
         { status: 403 }
+      );
+    }
+
+    if (["CANCELLED", "REJECTED", "COMPLETED"].includes(booking.status)) {
+      return NextResponse.json(
+        { error: `Cannot verify payment for a ${booking.status.toLowerCase()} booking.` },
+        { status: 400 }
       );
     }
 
@@ -177,6 +174,7 @@ export async function POST(request: NextRequest) {
         where: { id: booking.payment!.id },
         data: {
           status: "COMPLETED",
+          paymentProvider: "DUMMY_INSTANT",
           method,
           razorpayPaymentId: razorpay_payment_id,
           razorpaySignature: razorpay_signature,
@@ -197,11 +195,41 @@ export async function POST(request: NextRequest) {
         },
       });
 
+      // Automatically credit the owner's account balance on payment
+      const grossAmount = booking.rentalAmount;
+      const platformFee = Math.round(grossAmount * 0.05);
+      const netAmount = Math.max(0, grossAmount - platformFee);
+      const payoutRef = `UTR${Date.now().toString().slice(-10)}`;
+
+      const ownerPayout = await tx.ownerPayout.upsert({
+        where: { bookingId: booking.id },
+        update: {
+          grossAmount,
+          platformFee,
+          netAmount,
+          status: "PAID",
+          payoutMethod: method,
+          referenceId: payoutRef,
+          paidAt: new Date(),
+        },
+        create: {
+          ownerId: booking.listing.ownerId,
+          bookingId: booking.id,
+          grossAmount,
+          platformFee,
+          netAmount,
+          status: "PAID",
+          payoutMethod: method,
+          referenceId: payoutRef,
+          paidAt: new Date(),
+        },
+      });
+
       await tx.notification.create({
         data: {
           userId: booking.renterId,
-          title: `Payment Verified (${booking.bookingCode})`,
-          message: `₹${booking.totalAmount.toLocaleString("en-IN")} received via Razorpay (${razorpay_payment_id}). Your ₹${booking.depositAmount.toLocaleString("en-IN")} deposit is held in Rento Escrow.`,
+          title: `Payment Processed (${booking.bookingCode})`,
+          message: `₹${booking.totalAmount.toLocaleString("en-IN")} processed automatically (${razorpay_payment_id}). Your ₹${booking.depositAmount.toLocaleString("en-IN")} refundable deposit is held safely.`,
           type: "PAYMENT",
           link: "/rentals",
         },
@@ -210,14 +238,14 @@ export async function POST(request: NextRequest) {
       await tx.notification.create({
         data: {
           userId: booking.listing.ownerId,
-          title: `Escrow Funded for ${booking.bookingCode}`,
-          message: `Payment of ₹${booking.totalAmount.toLocaleString("en-IN")} is verified for "${booking.listing.title}". Review and manage handover in Owner Studio.`,
+          title: `Payment Received (+₹${netAmount.toLocaleString("en-IN")})`,
+          message: `₹${netAmount.toLocaleString("en-IN")} net payout (gross ₹${grossAmount.toLocaleString("en-IN")}) credited to your Account Balance for "${booking.listing.title}" (${booking.bookingCode}).`,
           type: "PAYMENT",
-          link: "/owner",
+          link: "/owner?tab=payouts",
         },
       });
 
-      return { booking: updatedBooking, payment };
+      return { booking: updatedBooking, payment, ownerPayout };
     });
 
     return NextResponse.json({
@@ -231,6 +259,11 @@ export async function POST(request: NextRequest) {
       payment: {
         ...result.payment,
         createdAt: result.payment.createdAt.toISOString(),
+      },
+      ownerPayout: {
+        ...result.ownerPayout,
+        createdAt: result.ownerPayout.createdAt.toISOString(),
+        paidAt: result.ownerPayout.paidAt?.toISOString() || null,
       },
     });
   } catch (error) {

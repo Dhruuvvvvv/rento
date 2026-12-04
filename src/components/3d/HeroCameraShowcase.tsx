@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import Link from "next/link";
 import * as THREE from "three";
-import { useFrame, useThree } from "@react-three/fiber";
+import { useFrame } from "@react-three/fiber";
 import { useGLTF } from "@react-three/drei";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
@@ -36,7 +36,6 @@ function HeroCameraScene({
 }: HeroRigProps) {
   const groupRef = useRef<THREE.Group>(null);
   const autoYawRef = useRef(0);
-  const camera = useThree((s) => s.camera);
 
   useFrame((state, rawDelta) => {
     const delta = Math.min(rawDelta, 0.05);
@@ -53,10 +52,13 @@ function HeroCameraScene({
     const targetCamY = 0.26 - p.y * 0.16 + scrollP * 0.36;
     const targetCamZ = 4.18 - scrollP * 0.36;
 
-    camera.position.x = THREE.MathUtils.damp(camera.position.x, targetCamX, 4.2, delta);
-    camera.position.y = THREE.MathUtils.damp(camera.position.y, targetCamY, 4.2, delta);
-    camera.position.z = THREE.MathUtils.damp(camera.position.z, targetCamZ, 4.2, delta);
-    camera.lookAt(0, 0.04, 0);
+    const cam = state.camera;
+    cam.position.set(
+      THREE.MathUtils.damp(cam.position.x, targetCamX, 4.2, delta),
+      THREE.MathUtils.damp(cam.position.y, targetCamY, 4.2, delta),
+      THREE.MathUtils.damp(cam.position.z, targetCamZ, 4.2, delta)
+    );
+    cam.lookAt(0, 0.04, 0);
 
     const g = groupRef.current;
     if (!g) return;
@@ -135,10 +137,13 @@ export function HeroCameraShowcase() {
 
   useEffect(() => {
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
-    setReducedMotion(mq.matches);
     const onChange = () => setReducedMotion(mq.matches);
+    const syncTimer = window.setTimeout(onChange, 0);
     mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
+    return () => {
+      window.clearTimeout(syncTimer);
+      mq.removeEventListener("change", onChange);
+    };
   }, []);
 
   useGSAP(

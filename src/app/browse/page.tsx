@@ -11,11 +11,9 @@ import {
   LayoutGrid,
   List as ListIcon,
   Map as MapIcon,
-  Calendar,
   X,
   ShieldCheck,
   Sparkles,
-  ArrowUpRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -43,7 +41,7 @@ function BrowsePageContent() {
   const initialSort = searchParams.get("sort") || "recommended";
 
   const [listings, setListings] = useState<Listing[]>(mockListings);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
 
   // Filter States
   const [searchQuery, setSearchQuery] = useState(initialQuery);
@@ -72,16 +70,21 @@ function BrowsePageContent() {
   const [reqBudget, setReqBudget] = useState("1000");
 
   useEffect(() => {
-    setIsLoading(true);
+    let active = true;
     fetch("/api/listings")
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (Array.isArray(data?.listings) && data.listings.length > 0) {
+        if (active && Array.isArray(data?.listings) && data.listings.length > 0) {
           setListings(data.listings);
         }
       })
       .catch(() => {})
-      .finally(() => setIsLoading(false));
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const filteredListings = useMemo(() => {

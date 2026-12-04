@@ -1,11 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import {
-  getSessionFromCookies,
-  checkRateLimit,
-  getClientIp,
-} from "@/lib/auth";
+import { checkRateLimit, getClientIp } from "@/lib/auth";
+import { getActiveSession } from "@/lib/session";
 
 const itemRequestSchema = z.object({
   title: z.string().min(3, "Item title is required").max(160),
@@ -17,7 +14,7 @@ const itemRequestSchema = z.object({
 
 export async function POST(request: NextRequest) {
   try {
-    const session = await getSessionFromCookies();
+    const session = await getActiveSession();
     if (!session) {
       return NextResponse.json(
         { error: "Please sign in to request unlisted gear." },
@@ -43,14 +40,27 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const startDate = parsed.data.startDate ? new Date(parsed.data.startDate) : null;
+    const endDate = parsed.data.endDate ? new Date(parsed.data.endDate) : null;
+    if (
+      (startDate && isNaN(startDate.getTime())) ||
+      (endDate && isNaN(endDate.getTime())) ||
+      (startDate && endDate && endDate < startDate)
+    ) {
+      return NextResponse.json(
+        { error: "Please provide valid rental dates." },
+        { status: 400 }
+      );
+    }
+
     const created = await prisma.itemRequest.create({
       data: {
         userId: session.id,
         title: parsed.data.title.trim(),
         category: parsed.data.category.trim(),
         location: parsed.data.location.trim(),
-        startDate: parsed.data.startDate ? new Date(parsed.data.startDate) : null,
-        endDate: parsed.data.endDate ? new Date(parsed.data.endDate) : null,
+        startDate,
+        endDate,
       },
     });
 

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { getSessionFromCookies } from "@/lib/auth";
+import { checkRateLimit, getClientIp } from "@/lib/auth";
+import { getActiveSession } from "@/lib/session";
 
 const toggleWishlistSchema = z.object({
   listingId: z.string().min(1, "listingId is required"),
@@ -19,7 +20,7 @@ const SAFE_OWNER_SELECT = {
 
 export async function GET() {
   try {
-    const session = await getSessionFromCookies();
+    const session = await getActiveSession();
     if (!session) {
       return NextResponse.json(
         { error: "Unauthorized", listings: [], listingIds: [] },
@@ -58,9 +59,18 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   try {
-    const session = await getSessionFromCookies();
+    const session = await getActiveSession();
     if (!session) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const ip = getClientIp(request);
+    const rate = checkRateLimit(`wishlist:${session.id}:${ip}`, 60, 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: "Too many wishlist updates. Please slow down." },
+        { status: 429 }
+      );
     }
 
     const body = await request.json();
@@ -90,6 +100,16 @@ export async function POST(request: NextRequest) {
       await prisma.wishlist.delete({ where: { id: existing.id } });
       return NextResponse.json({ wishlisted: false });
     } else {
+      const listingExists = await prisma.listing.findUnique({
+        where: { id: listingId },
+        select: { id: true },
+      });
+      if (!listingExists) {
+        return NextResponse.json(
+          { error: "Listing not found." },
+          { status: 404 }
+        );
+      }
       await prisma.wishlist.create({
         data: { userId, listingId },
       });
