@@ -88,10 +88,11 @@ export default function ListingPage() {
   const [submittingReview, setSubmittingReview] = useState(false);
 
   useEffect(() => {
-    setLoadingListing(true);
+    let active = true;
     fetch(`/api/listings/${id}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
+        if (!active) return;
         if (data?.listing) {
           const normalizedListing: Listing = {
             ...data.listing,
@@ -120,7 +121,12 @@ export default function ListingPage() {
         }
       })
       .catch(() => {})
-      .finally(() => setLoadingListing(false));
+      .finally(() => {
+        if (active) setLoadingListing(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [id]);
 
   // Generate 14-day visual availability strip
@@ -745,6 +751,7 @@ export default function ListingPage() {
         <form onSubmit={handleSendMessage} className="space-y-4">
           <textarea
             required
+            autoFocus
             rows={4}
             value={messageBody}
             onChange={(e) => setMessageBody(e.target.value)}

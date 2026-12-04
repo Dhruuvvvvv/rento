@@ -27,6 +27,11 @@ export function Modal({
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const previousActiveRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -35,21 +40,23 @@ export function Modal({
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
 
-    // Move focus into the dialog
+    // Move focus into the dialog on open (only if focus isn't already inside it)
     const focusTimer = window.setTimeout(() => {
-      const focusables = dialogRef.current?.querySelectorAll<HTMLElement>(
+      if (!dialogRef.current) return;
+      if (dialogRef.current.contains(document.activeElement)) return;
+      const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
         FOCUSABLE_SELECTOR
       );
-      if (focusables && focusables.length > 0) {
+      if (focusables.length > 0) {
         focusables[0].focus();
       } else {
-        dialogRef.current?.focus();
+        dialogRef.current.focus();
       }
     }, 0);
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (e.key === "Tab" && dialogRef.current) {
@@ -76,7 +83,7 @@ export function Modal({
       document.body.style.overflow = prevOverflow;
       previousActiveRef.current?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
